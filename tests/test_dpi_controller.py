@@ -22,7 +22,7 @@ def test_certificate_manager_persists_dpapi_wrapped_key_and_sha256_thumbprint(mo
     manager = CertificateManager(tmp_path, protector=IdentityProtector())
     manager.ensure_ca_files()
 
-    monkeypatch.setattr(manager, "_is_currentuser_root_match", lambda thumbprint: False)
+    monkeypatch.setattr(manager, "_is_store_match", lambda thumbprint, store: False)
 
     status = manager.status()
     assert manager.key_path.name.endswith(".key.dpapi")

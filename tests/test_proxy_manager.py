@@ -42,7 +42,7 @@ def test_proxy_manager_start_does_not_use_ssl_insecure(monkeypatch, tmp_path):
         on_event=lambda event: None,
     )
 
-    monkeypatch.setattr(manager, "_mitmdump_path", lambda: "mitmdump")
+    monkeypatch.setattr(manager, "_mitmdump_command", lambda: ["mitmdump"])
     monkeypatch.setattr(manager, "_prepare_mitm_certs", lambda: None)
     captured = {}
 

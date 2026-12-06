@@ -1,9 +1,11 @@
 import os
 import glob
+from pathlib import Path
 
 def combine_test_files():
-    tests_dir = r"c:\Users\prem\Network\tests"
-    output_file = r"c:\Users\prem\Network\test_netvisor.txt"
+    project_root = str(Path(__file__).resolve().parent.parent.parent)
+    tests_dir = os.path.join(project_root, "tests")
+    output_file = os.path.join(project_root, "test_netvisor.txt")
 
     # Find all test_*.py files recursively
     pattern = os.path.join(tests_dir, "**", "test_*.py")
@@ -17,7 +19,7 @@ def combine_test_files():
     try:
         with open(output_file, "w", encoding="utf-8") as out:
             for filepath in test_files:
-                rel_path = os.path.relpath(filepath, r"c:\Users\prem\Network")
+                rel_path = os.path.relpath(filepath, project_root)
                 out.write(f"# ==========================================\n")
                 out.write(f"# File: {rel_path}\n")
                 out.write(f"# ==========================================\n\n")

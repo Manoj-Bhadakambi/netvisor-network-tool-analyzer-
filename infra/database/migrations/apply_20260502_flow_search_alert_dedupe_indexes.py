@@ -7,7 +7,7 @@ from mysql.connector import Error
 
 def _find_project_root(script_path: Path) -> Path:
     for parent in script_path.resolve().parents:
-        if (parent / "app").exists() and (parent / "shared").exists():
+        if ((parent / "backend").exists() or (parent / "app").exists()) and (parent / "shared").exists():
             return parent
     return script_path.resolve().parents[2]
 
@@ -57,6 +57,16 @@ def main() -> None:
             "alerts",
             "idx_alerts_org_device_severity_time",
             "CREATE INDEX idx_alerts_org_device_severity_time ON alerts (organization_id, device_ip, severity, timestamp)",
+        ),
+        (
+            "alerts",
+            "idx_alerts_org_resolved_time_sev",
+            "CREATE INDEX idx_alerts_org_resolved_time_sev ON alerts (organization_id, resolved, timestamp, severity)",
+        ),
+        (
+            "web_events",
+            "idx_web_events_org_last_seen_id",
+            "CREATE INDEX idx_web_events_org_last_seen_id ON web_events (organization_id, last_seen, id)",
         ),
     )
 

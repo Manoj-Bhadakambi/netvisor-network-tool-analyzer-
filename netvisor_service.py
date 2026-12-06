@@ -6,12 +6,28 @@ PROJECT_ROOT = Path(__file__).resolve().parent
 sys.path.append(str(PROJECT_ROOT))
 
 # Resolve site-packages and pywin32 directories to prevent ModuleNotFoundError
-venv_site_packages = PROJECT_ROOT / ".venv" / "Lib" / "site-packages"
-if venv_site_packages.exists():
-    sys.path.append(str(venv_site_packages))
-    sys.path.append(str(venv_site_packages / "win32"))
-    sys.path.append(str(venv_site_packages / "win32" / "lib"))
-    sys.path.append(str(venv_site_packages / "win32com"))
+import os
+import site
+
+candidate_site_packages = [str(PROJECT_ROOT / ".venv" / "Lib" / "site-packages")]
+try:
+    candidate_site_packages.extend(site.getsitepackages())
+except Exception:
+    pass
+
+for sp in candidate_site_packages:
+    sp_path = Path(sp)
+    if sp_path.exists():
+        for sub in [sp_path, sp_path / "win32", sp_path / "win32" / "lib", sp_path / "win32com", sp_path / "pywin32_system32"]:
+            if sub.exists():
+                if str(sub) not in sys.path:
+                    sys.path.append(str(sub))
+                if hasattr(os, "add_dll_directory"):
+                    try:
+                        os.add_dll_directory(str(sub))
+                    except Exception:
+                        pass
+                os.environ["PATH"] = str(sub) + os.pathsep + os.environ.get("PATH", "")
 
 import win32serviceutil
 import win32service
@@ -36,16 +52,12 @@ logging.basicConfig(
 )
 logger = logging.getLogger("NetVisorService")
 
-# Load dotenv
-from dotenv import load_dotenv
-load_dotenv(dotenv_path=PROJECT_ROOT / ".env")
-
-from agent.main import NetworkAgent
 
 class NetVisorAgentService(win32serviceutil.ServiceFramework):
     _svc_name_ = "NetVisorAgent"
     _svc_display_name_ = "NetVisor Hybrid SOC Agent"
     _svc_description_ = "NetVisor endpoint traffic analysis, threat detection, and DPI inspection agent."
+    _svc_reg_class_ = "netvisor_service.NetVisorAgentService"
 
     def __init__(self, args):
         win32serviceutil.ServiceFramework.__init__(self, args)
@@ -88,6 +100,10 @@ class NetVisorAgentService(win32serviceutil.ServiceFramework):
 
     def run_agent(self):
         try:
+            from dotenv import load_dotenv
+            load_dotenv(dotenv_path=PROJECT_ROOT / ".env")
+            from agent.main import NetworkAgent
+
             config_path = PROJECT_ROOT / "config" / "agent.json"
             logger.info(f"Initializing NetworkAgent with config: {config_path}")
             

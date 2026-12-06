@@ -58,22 +58,27 @@ class ProxyManager:
     def _utc_now(self) -> str:
         return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 
-    def _mitmdump_path(self) -> Optional[str]:
-        discovered = shutil.which("mitmdump")
-        if discovered:
-            return discovered
-
-        candidate_dirs = [
-            Path(sys.executable).resolve().parent / "Scripts",
-            Path.home() / "AppData/Roaming/Python/Python313/Scripts",
-            Path.home() / "AppData/Roaming/Python/Python312/Scripts",
-            Path.home() / "AppData/Roaming/Python/Python311/Scripts",
+    def _mitmdump_command(self) -> list[str]:
+        python_bin = sys.executable
+        candidates = [
+            Path(sys.prefix) / "Scripts" / "python.exe",
+            Path(__file__).resolve().parent.parent.parent / ".venv" / "Scripts" / "python.exe",
+            Path(sys.prefix) / "bin" / "python",
         ]
-        for directory in candidate_dirs:
-            candidate = directory / "mitmdump.exe"
+        for candidate in candidates:
             if candidate.exists():
-                return str(candidate)
-        return None
+                python_bin = str(candidate)
+                break
+
+        patch_code = (
+            "import sys, types, bcrypt; "
+            "bcrypt.__about__=types.SimpleNamespace(__version__=getattr(bcrypt,'__version__','4.0.0')); "
+            "_o=bcrypt.hashpw; "
+            "bcrypt.hashpw=lambda p,s: _o(p[:72] if (isinstance(p,(bytes,str)) and len(p)>72) else p, s); "
+            "from mitmproxy.tools.main import mitmdump; "
+            "mitmdump()"
+        )
+        return [python_bin, "-c", patch_code]
 
     def _build_env(self, *, allowed_domains: list[str], snippet_max_bytes: int) -> dict:
         env = os.environ.copy()
@@ -91,10 +96,7 @@ class ProxyManager:
         if self.is_running():
             return True, None
 
-        mitmdump = self._mitmdump_path()
-        if not mitmdump:
-            self.last_error = "mitmdump not found on PATH"
-            return False, self.last_error
+        cmd_base = self._mitmdump_command()
 
         self.cert_manager.cleanup_runtime_bundle(self.runtime_dir)
         try:
@@ -104,24 +106,21 @@ class ProxyManager:
             return False, self.last_error
 
         if self.mode == "local":
-            cmd = [
-                mitmdump,
+            cmd = cmd_base + [
                 "--set", f"confdir={self.runtime_dir}",
                 "--mode", "local",
                 "-q",
                 "-s", str(self.addon_path),
             ]
         elif self.mode == "local_browsers":
-            cmd = [
-                mitmdump,
+            cmd = cmd_base + [
                 "--set", f"confdir={self.runtime_dir}",
                 "--mode", "local:chrome.exe,msedge.exe,firefox.exe",
                 "-q",
                 "-s", str(self.addon_path),
             ]
         else:
-            cmd = [
-                mitmdump,
+            cmd = cmd_base + [
                 "--set", f"confdir={self.runtime_dir}",
                 "--listen-host", "127.0.0.1",
                 "--listen-port", str(self.port),
@@ -207,7 +206,7 @@ class ProxyManager:
                 continue
 
             line_str = line.strip()
-            if any(p in line_str for p in ("Proxy server listening", "Local redirector started", "Windows proxy successfully initialized")):
+            if any(p in line_str.lower() for p in ("proxy server listening", "local redirector started", "windows proxy successfully initialized", "proxy listening", "listening at", "http(s) proxy")):
                 self.ready_event.set()
 
             if not line.startswith(EVENT_PREFIX):
@@ -230,7 +229,7 @@ class ProxyManager:
             if not message:
                 continue
 
-            if any(p in message for p in ("Proxy server listening", "Local redirector started", "Windows proxy successfully initialized")):
+            if any(p in message.lower() for p in ("proxy server listening", "local redirector started", "windows proxy successfully initialized", "proxy listening", "listening at", "http(s) proxy")):
                 self.ready_event.set()
 
             if any(p in message for p in ("Error logged during startup", "Failed to start", "Address already in use", "Permission denied")):

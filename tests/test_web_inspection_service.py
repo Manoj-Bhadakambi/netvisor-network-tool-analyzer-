@@ -6,7 +6,7 @@ from backend.services.web_inspection_service import web_inspection_service
 def test_default_policy_uses_expected_defaults():
     policy = web_inspection_service._default_policy("AGENT-1", "10.0.0.5")
 
-    assert policy["inspection_enabled"] is False
+    assert policy["inspection_enabled"] is True
     assert "chrome.exe" in policy["allowed_processes"]
     assert "youtube.com" in policy["allowed_domains"]
     assert policy["snippet_max_bytes"] == 256

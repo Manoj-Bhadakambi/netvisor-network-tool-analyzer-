@@ -1,8 +1,9 @@
 import os
 from collections import defaultdict
+from pathlib import Path
 
 def count_lines_of_code():
-    root_dir = r"c:\Users\prem\Network"
+    root_dir = str(Path(__file__).resolve().parent.parent.parent)
     exclude_dirs = {".git", ".venv", "node_modules", ".pytest_cache", "__pycache__", "dist", "build"}
     exclude_files = {"test_netvisor.txt", "package-lock.json"}
     

@@ -104,7 +104,7 @@ const DpiSetupGuide = ({ deviceIp, inspectionStatus }) => {
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', marginTop: '0.5rem' }}>
                     <span style={{ fontSize: '0.72rem', color: '#6b7280', fontWeight: 500 }}>Certificate File Location:</span>
                     <code className="nv-code-block" style={{ fontSize: '0.72rem', padding: '0.35rem 0.5rem', wordBreak: 'break-all' }}>
-                      C:\Users\prem\Network\runtime\agent\mitm\netvisor-agent-root.pem
+                      runtime\agent\mitm\netvisor-agent-root.pem
                     </code>
                     <span style={{ fontSize: '0.72rem', color: '#6b7280', marginTop: '0.15rem' }}>
                       Double-click this file, click <strong>Install Certificate</strong>, select <strong>Local Machine</strong>, then place it under <strong>&quot;Trusted Root Certification Authorities&quot;</strong>.
@@ -162,7 +162,7 @@ const DpiSetupGuide = ({ deviceIp, inspectionStatus }) => {
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
               <span style={{ fontSize: '0.72rem', color: '#6b7280', fontWeight: 500 }}>Run from CMD:</span>
               <code className="nv-code-block" style={{ fontSize: '0.72rem', padding: '0.5rem' }}>
-                C:\Users\prem\Network\scripts\launch_personal_chrome_dpi.cmd
+                scripts\launch_personal_chrome_dpi.cmd
               </code>
               <span style={{ fontSize: '0.72rem', color: '#ef4444' }}>
                 <i className="ri-error-warning-line" style={{ marginRight: '0.25rem' }}></i>

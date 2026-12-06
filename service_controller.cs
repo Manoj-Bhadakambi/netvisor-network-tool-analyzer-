@@ -146,22 +146,38 @@ namespace NetVisorServiceController
             }
         }
 
+        static string GetPythonExecutable(string projectRoot)
+        {
+            string venvPython = Path.Combine(projectRoot, ".venv\\Scripts\\python.exe");
+            if (File.Exists(venvPython)) return venvPython;
+
+            string sysPython310 = @"C:\Users\USER\AppData\Local\Programs\Python\Python310\python.exe";
+            if (File.Exists(sysPython310)) return sysPython310;
+
+            string sysPython313 = @"C:\Python313\python.exe";
+            if (File.Exists(sysPython313)) return sysPython313;
+
+            string pathEnv = Environment.GetEnvironmentVariable("PATH") ?? "";
+            foreach (string dir in pathEnv.Split(Path.PathSeparator))
+            {
+                try
+                {
+                    string candidate = Path.Combine(dir.Trim(), "python.exe");
+                    if (File.Exists(candidate)) return candidate;
+                }
+                catch { }
+            }
+            return "python.exe";
+        }
+
         static void InstallService(string serviceName)
         {
             Console.WriteLine("\n[*] Installing NetVisorAgent service...");
             string projectRoot = AppDomain.CurrentDomain.BaseDirectory;
-            string pythonExe = Path.Combine(projectRoot, ".venv\\Scripts\\python.exe");
+            string pythonExe = GetPythonExecutable(projectRoot);
             string serviceScript = Path.Combine(projectRoot, "netvisor_service.py");
 
-            if (!File.Exists(pythonExe))
-            {
-                Console.ForegroundColor = ConsoleColor.Red;
-                Console.WriteLine("[-] Error: Python executable not found at: " + pythonExe);
-                Console.ResetColor();
-                Console.WriteLine("Press any key to return...");
-                Console.ReadKey();
-                return;
-            }
+            Console.WriteLine("[*] Using Python executable: " + pythonExe);
 
             RunCommand(pythonExe, string.Format("\"{0}\" --startup manual install", serviceScript));
             RunCommand("sc.exe", "failure NetVisorAgent reset= 86400 actions= restart/60000/restart/60000/restart/60000");
@@ -171,42 +187,65 @@ namespace NetVisorServiceController
             try
             {
                 Console.WriteLine("[*] Writing service environment variables to registry...");
+                string pythonDir = Path.GetDirectoryName(pythonExe);
+                string venvRoot = Path.GetDirectoryName(pythonDir) ?? pythonDir;
+                string sitePackages = Path.Combine(projectRoot, ".venv\\Lib\\site-packages");
+                if (!Directory.Exists(sitePackages))
+                {
+                    sitePackages = Path.Combine(pythonDir, "Lib\\site-packages");
+                }
+
+                string win32Dir = Path.Combine(sitePackages, "win32");
+                string win32Lib = Path.Combine(win32Dir, "lib");
+                string win32Com = Path.Combine(sitePackages, "win32com");
+                string pywinSystem32 = Path.Combine(sitePackages, "pywin32_system32");
+
+                string pythonBaseHome = pythonDir;
+                try
+                {
+                    string pyvenvCfgPath = Path.Combine(projectRoot, ".venv\\pyvenv.cfg");
+                    if (File.Exists(pyvenvCfgPath))
+                    {
+                        foreach (string line in File.ReadLines(pyvenvCfgPath))
+                        {
+                            if (line.Trim().StartsWith("home"))
+                            {
+                                string[] parts = line.Split('=');
+                                if (parts.Length > 1)
+                                {
+                                    pythonBaseHome = parts[1].Trim();
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+                catch { }
+
+                try
+                {
+                    if (Directory.Exists(pythonBaseHome))
+                    {
+                        foreach (string dll in Directory.GetFiles(pythonBaseHome, "python3*.dll"))
+                        {
+                            string dest = Path.Combine(venvRoot, Path.GetFileName(dll));
+                            if (!File.Exists(dest))
+                            {
+                                File.Copy(dll, dest, true);
+                            }
+                        }
+                    }
+                }
+                catch { }
+
                 using (Microsoft.Win32.RegistryKey key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"System\CurrentControlSet\Services\NetVisorAgent", true))
                 {
                     if (key != null)
                     {
-                        string sitePackages = Path.Combine(projectRoot, ".venv\\Lib\\site-packages");
-                        string win32Dir = Path.Combine(sitePackages, "win32");
-                        string win32Lib = Path.Combine(win32Dir, "lib");
-                        string win32Com = Path.Combine(sitePackages, "win32com");
-                        string pywinSystem32 = Path.Combine(sitePackages, "pywin32_system32");
-
-                        string pythonHome = "C:\\Python313";
-                        try
-                        {
-                            string pyvenvCfgPath = Path.Combine(projectRoot, ".venv\\pyvenv.cfg");
-                            if (File.Exists(pyvenvCfgPath))
-                            {
-                                foreach (string line in File.ReadLines(pyvenvCfgPath))
-                                {
-                                    if (line.Trim().StartsWith("home"))
-                                    {
-                                        string[] parts = line.Split('=');
-                                        if (parts.Length > 1)
-                                        {
-                                            pythonHome = parts[1].Trim();
-                                            break;
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        catch { }
-
                         string[] env = new string[] {
-                            "PYTHONPATH=" + sitePackages + ";" + win32Dir + ";" + win32Lib + ";" + win32Com,
+                            "PYTHONPATH=" + sitePackages + ";" + win32Dir + ";" + win32Lib + ";" + win32Com + ";" + projectRoot,
                             "SystemRoot=C:\\Windows",
-                            "PATH=" + pythonHome + ";" + pywinSystem32 + ";C:\\Windows\\system32;C:\\Windows;C:\\Windows\\System32\\Wbem;C:\\Windows\\System32\\WindowsPowerShell\\v1.0",
+                            "PATH=" + venvRoot + ";" + pythonDir + ";" + pythonBaseHome + ";" + pywinSystem32 + ";" + win32Dir + ";C:\\Windows\\system32;C:\\Windows;C:\\Windows\\System32\\Wbem;C:\\Windows\\System32\\WindowsPowerShell\\v1.0",
                             "NETVISOR_DPI_TRUST_SCOPE=LocalMachine",
                             "NETVISOR_DPI_CAPTURE_MODE=local_browsers"
                         };
@@ -216,6 +255,25 @@ namespace NetVisorServiceController
                     else
                     {
                         Console.WriteLine("[-] Warning: Service registry key not found.");
+                    }
+                }
+
+                using (Microsoft.Win32.RegistryKey classKey = Microsoft.Win32.Registry.LocalMachine.CreateSubKey(@"System\CurrentControlSet\Services\NetVisorAgent\PythonClass"))
+                {
+                    if (classKey != null)
+                    {
+                        classKey.SetValue("", "netvisor_service.NetVisorAgentService");
+                        Console.WriteLine("[+] PythonClass registry key configured successfully.");
+                    }
+                }
+
+                using (Microsoft.Win32.RegistryKey pathKey = Microsoft.Win32.Registry.LocalMachine.CreateSubKey(@"System\CurrentControlSet\Services\NetVisorAgent\PythonPath"))
+                {
+                    if (pathKey != null)
+                    {
+                        string pyPath = projectRoot + ";" + sitePackages + ";" + win32Dir + ";" + win32Lib + ";" + win32Com;
+                        pathKey.SetValue("", pyPath);
+                        Console.WriteLine("[+] PythonPath registry key configured successfully.");
                     }
                 }
             }
@@ -233,18 +291,8 @@ namespace NetVisorServiceController
         {
             Console.WriteLine("\n[*] Uninstalling NetVisorAgent service...");
             string projectRoot = AppDomain.CurrentDomain.BaseDirectory;
-            string pythonExe = Path.Combine(projectRoot, ".venv\\Scripts\\python.exe");
+            string pythonExe = GetPythonExecutable(projectRoot);
             string serviceScript = Path.Combine(projectRoot, "netvisor_service.py");
-
-            if (!File.Exists(pythonExe))
-            {
-                Console.ForegroundColor = ConsoleColor.Red;
-                Console.WriteLine("[-] Error: Python executable not found at: " + pythonExe);
-                Console.ResetColor();
-                Console.WriteLine("Press any key to return...");
-                Console.ReadKey();
-                return;
-            }
 
             RunCommand(pythonExe, string.Format("\"{0}\" remove", serviceScript));
             

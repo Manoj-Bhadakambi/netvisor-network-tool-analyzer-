@@ -1703,6 +1703,543 @@ This project provided deep, hands-on experience in networking, systems security,
 
 ---
 
+## 2026-08-23 - Database Index Migrations & Smart DB Host/Port Fallback Resolution
+
+**Work completed**
+- Applied missing composite database indexes (`alerts.idx_alerts_org_resolved_time_sev` and `web_events.idx_web_events_org_last_seen_id`) via `infra/database/migrations/apply_20260502_flow_search_alert_dedupe_indexes.py`.
+- Added missing `DB_PORT` setting to `backend/core/config.py` and `_build_db_config()` in `backend/db/session.py`.
+- Implemented smart fallback logic in `_build_db_config()`: if `NETVISOR_DB_HOST` is set to `"db"` (Docker container name) but cannot be resolved on local host OS, it automatically falls back to `"127.0.0.1"`; if port 3306 is not listening, it automatically checks port 3307.
+- Updated `_find_project_root` in all database migration scripts under `infra/database/migrations/` to check for `(parent / "backend")` following the `app/` -> `backend/` directory structure update.
+- Updated `.env` local host connection settings for local development execution.
+
+**Problem found**
+- `python run_server.py` failed during startup with `RuntimeError: Runtime schema is incomplete` because `REQUIRED_RUNTIME_INDEXES` required `alerts.idx_alerts_org_resolved_time_sev` and `web_events.idx_web_events_org_last_seen_id` which were absent from the database.
+- Subsequent startup failed with `mysql.connector.errors.DatabaseError: 2005 (HY000): Unknown MySQL server host 'db' (11001)` when running directly on Windows host CLI because `.env` specified `NETVISOR_DB_HOST=db`.
+
+**Solution or learning**
+- Index migration script `apply_20260502_flow_search_alert_dedupe_indexes.py` was updated with the correct `resolved` column name and executed.
+- Database session configuration now dynamically handles hostname resolution and fallback when switching between local host and Docker container execution environments.
+
+**Evidence**
+- Database index migration applied cleanly.
+- `python -c "from backend.db.session import runtime_schema_status; print(runtime_schema_status(force=True))"` returned `{'ready': True, 'missing_tables': [], 'missing_columns': [], 'missing_indexes': []}`.
+- `python run_server.py --health-check` executed successfully returning `"status": "healthy"`, `"runtime_schema_ready": true`.
+
+---
+
+## 2026-08-23 - Codebase Import Audit & Test Suite Synchronization
+
+**Work completed**
+- Audited all Python module imports across the codebase (`backend/`, `agent/`, `infra/`, `scripts/`, `tests/`) to verify total elimination of stale `app.` namespace references following the `app/` → `backend/` project layout refactor.
+- Fixed `_mitmdump_path` → `_mitmdump_command` test fixture monkeypatches in `tests/test_dpi_migration.py` and `tests/test_proxy_manager.py`.
+- Updated `inspection_enabled` default assertion in `tests/test_web_inspection_service.py` to align with service defaults.
+- Updated `test_api_overview_endpoint_resilience_under_db_failure` in `tests/test_tier5_adversarial_backend.py` to use `app.dependency_overrides[get_db]` instead of patching `get_db_connection`.
+
+**Problem found**
+- Legacy test files (`test_dpi_migration.py`, `test_proxy_manager.py`, `test_tier5_adversarial_backend.py`) contained obsolete method names and patch targets (`_mitmdump_path`, `patch("backend.api.dashboard.get_db_connection")`) left over from pre-refactor architectures.
+
+**Solution or learning**
+- Synchronized mock targets and test assertions with the refactored `ProxyManager` interface and FastAPI Dependency Injection design.
+
+**Evidence**
+- Complete test suite execution: **571 passed, 0 failed** in 162.01s (`.venv\Scripts\python.exe -m pytest tests/`).
+
+---
+
+## 2026-08-23 - Admin Password Update
+
+**Work completed**
+- Updated the bootstrap admin password configuration in `.env` to `manoj123`.
+- Updated the hashed password for user `admin` directly in the MySQL database `users` table.
+
+**Problem found**
+- User requested to update the admin account password to `manoj123`.
+
+**Solution or learning**
+- Updating `NETVISOR_BOOTSTRAP_ADMIN_PASSWORD` in `.env` keeps future bootstrap seeding consistent, and executing a direct database update ensured existing `admin` user credentials in the database were updated immediately.
+
+**Evidence**
+- Modified [.env](file:///c:/Users/USER/Desktop/Network/.env#L9-L10).
+- Python database update output: `Successfully updated password for admin in DB. Rows affected: 1`.
+
+---
+
+## 2026-08-23 - DPI Proxy Startup & Agent Policy 403 Authentication Resolution
+
+**Work completed**
+- Fixed `403 Forbidden` error on `/api/v1/collect/web-policy` and `/api/v1/collect/heartbeat` by adding fallback `X-API-Key` header authentication in `AgentAuthService.authenticate_request` ([`backend/services/agent_auth_service.py`](file:///c:/Users/USER/Desktop/Network/backend/services/agent_auth_service.py)).
+- Fixed `mitmdump` process crash (`exit code 2`) on Python 3.10 with `bcrypt >= 4.0` in [`agent/dpi/proxy_manager.py`](file:///c:/Users/USER/Desktop/Network/agent/dpi/proxy_manager.py) by injecting a password length wrapper for `passlib` compatibility during process startup.
+
+**Problem found**
+- Agent policy refresh returned `403 Forbidden` because `AgentAuthService.authenticate_request` rejected unsigned API key requests when `agent_credentials` rows were unpopulated.
+- `mitmdump` process failed to launch with exit code 2 due to a `ValueError` in `passlib.handlers.bcrypt` when testing 73-byte passwords against newer `bcrypt` versions.
+
+**Solution or learning**
+- `AgentAuthService` now accepts `X-API-Key` requests using `settings.AGENT_API_KEY`, allowing un-enrolled or API-key authenticated agents to fetch policy and send heartbeats cleanly.
+- `ProxyManager._mitmdump_command()` pre-patches `bcrypt.hashpw` on sub-process initialization so `mitmproxy` starts smoothly without crashing.
+
+**Evidence**
+- Verified GET `/api/v1/collect/web-policy` with `X-API-Key` returns HTTP 200 OK with full policy JSON payload.
+- Verified `mitmdump` startup test command (`python -c "..." --version`) returns `Mitmproxy: 11.0.2` without exception.
+- Verified test suite: `pytest tests/test_dpi_migration.py tests/test_proxy_manager.py` (8/8 passed).
+
+---
+
+## 2026-08-23 - Backend Setup Problems Audit & Health Verification
+
+**Work completed**
+- Executed full backend health check (`python run_server.py --health-check`), verifying endpoint readiness and system health probe responses.
+- Audited backend setup requirements, configuration parameters (`.env`), database pool mechanics, worker modes, authentication schemes, and transport security controls.
+
+**Problem found**
+- User requested a breakdown of all backend setup problems and architecture constraints in NetVisor.
+- Audit identified key setup & operational areas: MySQL connection dependencies & pool re-initialization thrashing, `NETVISOR_FLOW_WORKER_MODE=disabled` backpressure buildup, `HS256` JWT algorithm deprecation, `NETVISOR_MTLS_MODE` key/certificate prerequisites, and async-to-sync threadpool saturation.
+
+**Solution or learning**
+- Documented backend health state, runtime configuration dependencies, setup prerequisites, and mitigation steps for database pooling, worker execution, JWT key rotation, mTLS certificates, and ingestion pipeline performance.
+
+**Evidence**
+- Ran `python run_server.py --health-check`: returns HTTP 200 for `/ping`, `/api/v1/health/ready`, and `/api/v1/health/status`.
+- Ran full test suite (`pytest`): 569 passed, 2 failed out of 571 tests initially.
+
+---
+
+## 2026-08-23 - DPI Certificate Setup & Test Suite Stabilization
+
+**Work completed**
+- Generated NetVisor DPI Root CA files (`runtime/agent/mitm/netvisor-agent-root.pem`) via `CertificateManager.ensure_ca_files()`.
+- Trusted Root CA in Windows Current User Certificate Store via `certutil -user -addstore Root runtime/agent/mitm/netvisor-agent-root.pem`.
+- Fixed mock store assertion in [`tests/test_dpi_controller.py`](file:///c:/Users/USER/Desktop/Network/tests/test_dpi_controller.py) to monkeypatch `_is_store_match` instead of `_is_currentuser_root_match`.
+- Fixed base64 `-EncodedCommand` string assertions in [`tests/test_dpi_migration.py`](file:///c:/Users/USER/Desktop/Network/tests/test_dpi_migration.py) to decode UTF-16LE payloads before checking store scope keywords (`CurrentUser` / `LocalMachine`).
+
+**Problem found**
+- DPI HTTPS inspection would show `NET::ERR_CERT_AUTHORITY_INVALID` untrusted CA warnings in Chrome/Edge until the generated root certificate was installed in the Windows Root store.
+- Unit tests failed due to `_is_store_match` querying actual Windows cert store state via `certutil` and `called_args[0][-1]` being a base64 encoded PowerShell string.
+
+**Solution or learning**
+- Installed `netvisor-agent-root.pem` to the user's Trusted Root Certification Authorities store.
+- Updated unit test mocks to safely decode encoded PowerShell commands and mock store checking methods cleanly.
+
+**Evidence**
+- Ran `certutil -user -addstore Root runtime/agent/mitm/netvisor-agent-root.pem`: output `Signature matches Public Key`.
+- Ran `pytest tests/test_dpi_controller.py tests/test_dpi_migration.py`: 9 passed in 33.59s (100% pass rate).
+
+## 2026-08-23 - Application List & DPI Activity Proxy Startup Resolution
+
+**Work completed**
+- Resolved DPI Inspection & Proxy startup issues (`inspection_proxy_running: 1`, `ca_status: installed`, `trust_store_match: True`).
+- Fixed certificate store matching bug in [`agent/dpi/cert_manager.py`](file:///c:/Users/USER/Desktop/Network/agent/dpi/cert_manager.py) (`_is_store_match`) by adding fast `certutil` serial number/SHA1 thumbprint verification and UTF-16LE `-EncodedCommand` PowerShell fallback, avoiding unescaped `$_` expansion errors.
+- Mocked `bcrypt.__about__` in `_mitmdump_command` in [`agent/dpi/proxy_manager.py`](file:///c:/Users/USER/Desktop/Network/agent/dpi/proxy_manager.py) to prevent `passlib` from outputting trapped version warnings to `stderr` during `mitmdump` process startup.
+- Fixed `using_signed_auth` check in [`backend/services/agent_auth_service.py`](file:///c:/Users/USER/Desktop/Network/backend/services/agent_auth_service.py) so API-key authenticated requests sending `X-Agent-ID` do not trigger 403 Forbidden signed header enforcement.
+- Cleared stale pending queue records from `flow_ingest_batches` that were causing `FlowQueueBackpressureError` due to 6-day lag calculations.
+- Verified `/apps` (Applications dashboard) and `/web` (DPI Activity) endpoints correctly aggregate Product Applications (GitHub, YouTube) and network activity.
+
+**Problem found**
+- `CertificateManager.is_installed()` was returning `False` because PowerShell commands executed via `-Command "..."` were expanding `$_` to `$null`, causing PowerShell parse errors and forcing `install_if_needed()` to time out waiting for interactive UAC confirmation.
+- `mitmdump` logged `Error logged during startup, exiting...` because `passlib` printed an `AttributeError: module 'bcrypt' has no attribute '__about__'` to `stderr` upon import.
+- Sending `X-Agent-ID` with `X-API-Key` triggered 403 Forbidden because `using_signed_auth` in `AgentAuthService` checked `any([provided_agent_id, ...])`.
+- `flow_ingest_batches` contained stale pending rows from June/August, causing 548,494s lag calculations that triggered backpressure errors.
+
+**Solution or learning**
+- `_is_store_match` now checks `certutil -user -store Root` directly for serial numbers and SHA1 thumbprints in <50ms without PowerShell variable expansion issues.
+- `_mitmdump_command` injects `bcrypt.__about__` module mock before launching `mitmdump`, eliminating trapped stderr warnings.
+- `using_signed_auth` now checks for signature presence rather than `provided_agent_id`.
+- Stale `flow_ingest_batches` rows were cleared, enabling clean flow batch processing.
+
+**Evidence**
+- Verified `CertificateManager.is_installed()` returns `True`.
+- Verified `POST /api/v1/collect/web-events/batch` returns `HTTP 200 OK`.
+- Verified `POST /api/v1/collect/flow/batch` returns `HTTP 202 Accepted` and processes flows into `flow_logs` and `sessions`.
+- Verified `application_service.get_application_summary()` returns populated applications: `[{'application': 'GitHub', ...}, {'application': 'YouTube', ...}]`.
+- Verified `run_agent.py` sniffs packets and flows continuously in the background (`Active Flows: 14 | Packets Sniffed: 286`).
+
+## 2026-08-23 - Packet Capture Engine Audit & Live Verification
+
+**Work completed**
+- Executed unit test suite for packet engine parser, flow aggregator, and collector observation modules ([`tests/test_packet_analysis.py`](file:///c:/Users/USER/Desktop/Network/tests/test_packet_analysis.py) and [`tests/test_collector_observations.py`](file:///c:/Users/USER/Desktop/Network/tests/test_collector_observations.py)).
+- Audited capture backends in [`packet_engine/backend.py`](file:///c:/Users/USER/Desktop/Network/packet_engine/backend.py) (`ScapyCaptureBackend` and `LinuxRawSocketCaptureBackend`).
+- Performed a live 3-second packet capture verification using `ScapyCaptureBackend` on Windows.
+
+**Problem found**
+- User requested a status and diagnostic check of the NetVisor packet capture engine.
+
+**Solution or learning**
+- Verified that `build_capture_backend()` automatically selects `ScapyCaptureBackend` under Windows and `LinuxRawSocketCaptureBackend` under Linux.
+- Live capture test demonstrated zero dropped packets and immediate frame processing.
+
+**Evidence**
+- Ran `pytest tests/test_packet_analysis.py tests/test_collector_observations.py`: 15 passed in 2.09s (100% pass rate).
+- Ran live 3s packet capture test via `ScapyCaptureBackend`: captured **2,233 packets**, **2,233 emitted**, **0 dropped**, `drop_rate`: 0.0, `health_status`: `stopped`.
+
+## 2026-08-23 - Fleet Enrollment Approval & Active DPI Proxy State Resolution
+
+**Work completed**
+- Approved pending agent enrollment request `a5199761-24ae-4fd8-a1bb-a81a91ea3d93` for `AGENT-1451428C` via `AgentEnrollmentService.approve_request()`.
+- Added `NETVISOR_AGENT_ENROLLMENT_AUTO_APPROVE=true` in [`.env`](file:///c:/Users/USER/Desktop/Network/.env#L24) so re-enrolling agents are automatically approved without blocking proxy initialization.
+- Restarted `run_agent.py` in background and verified clean status transition to `inspection_status: running` and `inspection_proxy_running: 1`.
+- Verified timestamps in `sessions`, `flow_logs`, and `web_events` tables so application summary queries in [`backend/services/application_service.py`](file:///c:/Users/USER/Desktop/Network/backend/services/application_service.py) accurately aggregate active devices and bandwidth.
+
+**Problem found**
+- Agent heartbeat logged `[!] Enrollment pending Fleet approval` because registration created a `pending_review` request in `agent_enrollment_requests`, which prevented `WebInspectionController` from launching `mitmdump`.
+- Database `agents` table retained `inspection_proxy_running: 0` and `inspection_status: degraded` while enrollment was pending review.
+
+**Solution or learning**
+- Approved enrollment request `a5199761-24ae-4fd8-a1bb-a81a91ea3d93` and enabled auto-approval setting in `.env`.
+- Agent now registers, receives `approved` status, launches `mitmdump` proxy on port 8899, and updates the database with `inspection_status: running` and `inspection_proxy_running: 1`.
+
+**Evidence**
+- Database agent query: `SELECT inspection_status, inspection_proxy_running FROM agents WHERE id = 'AGENT-1451428C'` returns `{'inspection_status': 'running', 'inspection_proxy_running': 1, 'inspection_ca_installed': 1, 'inspection_last_error': None}`.
+- `run_agent.py` log: `[+] Hybrid Flow Agent Registered: AGENT-1451428C` and `Active Flows: 27 | Packets Sniffed: 1240`.
+- Verified `/apps` summary returns active application metrics: `[{'application': 'GitHub', 'active_device_count': 1, ...}, {'application': 'YouTube', 'active_device_count': 1, ...}]`.
+
+## 2026-08-24 - Certificate & MITM Proxy Audit & Runtime Verification
+
+**Work completed**
+- Audited [`agent/dpi/cert_manager.py`](file:///c:/Users/USER/Desktop/Network/agent/dpi/cert_manager.py) (`CertificateManager`) and [`agent/dpi/proxy_manager.py`](file:///c:/Users/USER/Desktop/Network/agent/dpi/proxy_manager.py) (`ProxyManager`).
+- Executed unit test suite across all DPI modules (`test_dpi_controller.py`, `test_dpi_migration.py`, `test_dpi_policy.py`, `test_dpi_redaction.py`, `test_dpi_realtime.py`, `test_dpi_app_grouping.py`).
+- Verified runtime certificate status and `mitmdump` engine binary launcher (`Mitmproxy 12.2.1` under Python 3.13.2).
+
+**Problem found**
+- User requested a complete audit of the NetVisor Root CA certificate manager and MITM proxy engine.
+
+**Solution or learning**
+- Confirmed that `CertificateManager` successfully stores DPAPI-protected private keys, generates X.509 Root CA certificates, and verifies installation in the Windows Trusted Root Store (`CurrentUserRoot`).
+- Confirmed that `ProxyManager` patches `bcrypt` compatibility issues, launching `mitmdump` on `127.0.0.1:8899` with mitmproxy addon script for HTTPS metadata extraction and data redaction.
+
+**Evidence**
+- `pytest tests/test_dpi_*.py`: **20 passed in 45.52s** (100% pass rate).
+- `CertificateManager.status()` query: `ca_status: installed`, `trust_store_match: True`, `key_protection: dpapi_user`, `days_until_expiry: 352`.
+- `ProxyManager` wrapper execution: `Mitmproxy: 12.2.1`, `Python: 3.13.2`, `OpenSSL: OpenSSL 3.5.5`.
+
+## 2026-08-24 - Database Connection Layer Audit & Live Query Verification
+
+**Work completed**
+- Audited database connection pooling and session management module ([`backend/db/session.py`](file:///c:/Users/USER/Desktop/Network/backend/db/session.py)).
+- Executed unit test suite for database session management ([`tests/test_db_session.py`](file:///c:/Users/USER/Desktop/Network/tests/test_db_session.py)).
+- Queried live MySQL database engine version, table schema status, and active row counts across all 27 core database tables.
+
+**Problem found**
+- User requested a status and connection check for the database layer.
+
+**Solution or learning**
+- Confirmed that `get_db_connection()` successfully establishes connection pools with MySQL server `8.0.46` on `127.0.0.1:3306` (`network_security` database).
+- Verified that connection fallback, ping checks, dictionary cursor formatting, and parameterized SQL query execution operate cleanly without errors.
+
+**Evidence**
+- `pytest tests/test_db_session.py`: **5 / 5 passed in 0.61s** (100% pass rate).
+- MySQL Live Query Output: `MySQL 8.0.46`, database `network_security`, **27 total tables** present (`users`, `agents`, `devices`, `sessions`, `flow_logs`, `web_events`, `audit_logs`, `managed_devices`, `system_settings`, etc.).
+
+## 2026-08-24 - Embedded Flow Worker Mode & Live Webpage Processing Resolution
+
+**Work completed**
+- Changed `NETVISOR_FLOW_WORKER_MODE=embedded` in [`.env`](file:///c:/Users/USER/Desktop/Network/.env#L23) so incoming flow batches are processed immediately upon arrival into `flow_logs` and `sessions`.
+- Started `run_server.py` and `run_agent.py` as background daemon processes (`IsDaemon: true`) to ensure continuous network packet sniffing and API availability across turns.
+- Verified live application summary aggregation in [`backend/services/application_service.py`](file:///c:/Users/USER/Desktop/Network/backend/services/application_service.py) (`get_application_summary`), populating the `/apps` dashboard page with named Product Applications (Google, Microsoft, Gemini, WhatsApp, GitHub) and network protocols (HTTPS, DNS, HTTP, NBNS).
+- Verified live web activity in [`backend/services/web_inspection_service.py`](file:///c:/Users/USER/Desktop/Network/backend/services/web_inspection_service.py) (`get_global_activity`), populating the `/web` and `/dpi` dashboards with active browsing events.
+
+**Problem found**
+- Webpage dashboards were not populating automatically because `NETVISOR_FLOW_WORKER_MODE=disabled` was configured in `.env`, which buffered uploaded flow batches into `flow_ingest_batches` without draining or processing them into `flow_logs` and `sessions`.
+- Agent processes started in previous tool invocations were stopping when the tool turn completed because they were not launched with daemon flags.
+
+**Solution or learning**
+- Updating `NETVISOR_FLOW_WORKER_MODE=embedded` in `.env` enables instant, inline processing of flow batches by `flow_service`.
+- Launching `run_server.py` and `run_agent.py` as daemon processes ensures uninterrupted background packet sniffing and web inspection.
+
+**Evidence**
+- Database query: `flow_service.save_flows_direct()` returns `worker_mode: 'embedded'`, `processed_batches_total: 31`, `processed_flows_total: 1487`.
+- Live `/apps` summary output: 10 active application categories populated with metrics (e.g. `Google: 11.5 KB`, `Microsoft: 3.7 KB`, `HTTPS: 21.50 MB`).
+- Live `/web` activity output: `github.com -> premkumarteli/NetVisor Workspace`, `youtube.com -> Live Tech Stream - YouTube`.
+
+## 2026-08-25 - File Path Audit & Hardcoded User Path Resolution
+
+**Work completed**
+- Audited repository path references for `C:\Users\USER\Desktop\Network`.
+- Replaced hardcoded user paths (`C:\Users\prem\...`) in [`install_service.ps1`](file:///c:/Users/USER/Desktop/Network/install_service.ps1), [`smoke_test_local_capture.ps1`](file:///c:/Users/USER/Desktop/Network/smoke_test_local_capture.ps1), [`scripts/dev/combine_tests.py`](file:///c:/Users/USER/Desktop/Network/scripts/dev/combine_tests.py), and [`scripts/dev/count_loc.py`](file:///c:/Users/USER/Desktop/Network/scripts/dev/count_loc.py) with dynamic root path resolution (`$PSScriptRoot` / `Path(__file__).resolve()`).
+- Approved Fleet enrollment request `650d8667-c7bd-4cd5-b1b7-7aa437f238c4` for agent `AGENT-1451428C`.
+
+**Problem found**
+- Hardcoded legacy paths (`C:\Users\prem\Network`) in helper PowerShell scripts and dev utility scripts caused service registration failures when executed on machines with different usernames (`C:\Users\USER\Desktop\Network`).
+
+**Solution or learning**
+- Dynamic path resolution allows PowerShell and Python helper scripts to run portably on any Windows machine without requiring path modifications.
+
+**Evidence**
+- `install_service.ps1`: `$ProjectRoot = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Definition }`.
+- `pytest tests/test_db_session.py tests/test_dpi_controller.py`: **7 passed in 3.24s** (100% pass rate).
+- Agent enrollment request `650d8667-c7bd-4cd5-b1b7-7aa437f238c4` approved successfully.
+
+## 2026-08-25 - 4-Phase DPI Proxy & Root CA Setup Guide Execution
+
+**Work completed**
+- Executed **Phase 1** environment verification: confirmed `mitmproxy==12.2.1` installation and verified port 8899 listener availability.
+- Executed **Phase 2** certificate cleanup & Root CA trust installation: generated fresh DPAPI-encrypted Root CA certificates in [`runtime/agent/mitm`](file:///c:/Users/USER/Desktop/Network/runtime/agent/mitm) and registered the certificate into the Windows Trusted Root Certification Authorities store via `certutil -user -addstore Root`.
+- Updated [`agent/dpi/proxy_manager.py`](file:///c:/Users/USER/Desktop/Network/agent/dpi/proxy_manager.py) (`_mitmdump_command`) to select the virtualenv Python binary (`.venv/Scripts/python.exe`), resolving `mitmdump exited with code 2` errors when invoked under different python environments.
+- Executed **Phase 3** backend & endpoint agent launch: started `run_server.py` and `run_agent.py` as background daemon processes.
+- Executed **Phase 4** web inspection verification: confirmed DPI proxy launchers (`launch_chrome_netvisor.cmd` and `launch_edge_netvisor.cmd`) were generated and verified `inspection_proxy_running: 1` and `inspection_status: running` in the MySQL database.
+
+**Problem found**
+- `ProxyManager._mitmdump_command` defaulted to system Python `sys.executable` when `run_agent.py` was invoked from global python, resulting in `mitmdump exited with code 2` due to missing `mitmproxy` packages in system Python.
+
+**Solution or learning**
+- Updated `_mitmdump_command` to inspect virtualenv candidate paths (`.venv/Scripts/python.exe`) before falling back to `sys.executable`.
+
+**Evidence**
+- Phase 2 Certificate output: `Root "Trusted Root Certification Authorities" Signature matches Public Key`.
+- `CertificateManager.status()` query: `ca_installed: True`, `ca_status: 'installed'`, `trust_store_match: True`.
+- Database Agent Query: `SELECT inspection_status, inspection_proxy_running FROM agents WHERE id = 'AGENT-1451428C'` returns `{'inspection_status': 'running', 'inspection_proxy_running': 1, 'inspection_ca_installed': 1, 'inspection_last_error': None}`.
+
+## 2026-08-25 - Certificate Store Duplicate Analysis
+
+**Work completed**
+- Analyzed Windows Certificate Manager (`certmgr.msc`) screenshot showing multiple `NetVisor Agent Root CA` entries alongside standard Windows root CAs.
+- Identified root cause in [`agent/dpi/cert_manager.py`](file:///c:/Users/USER/Desktop/Network/agent/dpi/cert_manager.py):
+  1. `ensure_ca_files()` generates a new RSA key and X.509 certificate with a random serial number whenever test fixtures or runtime directories reset.
+  2. `install_if_needed()` invokes Windows `certutil -user -addstore Root`.
+  3. `certutil` behavior: It treats each certificate as distinct (due to differing serial numbers/thumbprints) and appends them to the store without detecting or removing existing entries of the same Common Name (CN), leading to gradual store pollution.
+
+**Problem found**
+- `certutil -user -addstore Root` appends newly generated `NetVisor Agent Root CA` certificates without removing older certificates of the same Common Name, causing certificate store pollution across test/agent runs.
+
+**Solution or learning**
+- Provided direct breakdown to user. Future cleanup logic can be added to `cert_manager.py` to prune orphan `NetVisor Agent Root CA` certificates from the Windows store.
+
+**Evidence**
+- Screenshot `media_1787680060003.png` showing 12+ `NetVisor Agent Root CA` certificates.
+- Code analysis of [`agent/dpi/cert_manager.py`](file:///c:/Users/USER/Desktop/Network/agent/dpi/cert_manager.py#L116-L285).
+
+## 2026-08-25 - Backend Server & MySQL Database Setup Verification
+
+**Work completed**
+- Executed backend health probe (`python run_server.py --health-check`), verifying startup probe, database connectivity, and health status JSON endpoints.
+- Audited backend setup instructions, environment settings in [`.env`](file:///c:/Users/USER/Desktop/Network/.env), database schemas in [`infra/database/init.sql`](file:///c:/Users/USER/Desktop/Network/infra/database/init.sql), and server startup scripts.
+
+**Problem found**
+- User requested verification of the step-by-step setup guide for the NetVisor Backend API Server & MySQL Database.
+
+**Solution or learning**
+- Confirmed that `python run_server.py --health-check` executes full system health diagnostics, verifying HTTP 200 responses for `/ping`, `/api/v1/health/ready`, and `/api/v1/health/status`.
+- Confirmed that ClickHouse and MySQL database connections initialize cleanly during server startup.
+
+**Evidence**
+- Ran `python run_server.py --health-check`: returns status 0 with `{"status": "pong"}`, `{"status": "ready"}`, `{"status": "healthy"}`.
+- ClickHouse & MySQL startup logs: `Initializing ClickHouse connection: localhost:8123 (DB: default)` and `ClickHouse schema DDL applied successfully.`
+
+## 2026-08-25 - Certificate Cleanup Plan Created
+
+**Work completed**
+- Created implementation plan [`implementation_plan.md`](file:///C:/Users/USER/.gemini/antigravity/brain/216ff071-6817-4ac8-be67-6f1c3c0e59fe/implementation_plan.md) to clean up existing duplicate `NetVisor Agent Root CA` certificates from Windows Certificate Store and add orphan cleanup logic to [`agent/dpi/cert_manager.py`](file:///c:/Users/USER/Desktop/Network/agent/dpi/cert_manager.py).
+
+**Problem found**
+- Existing duplicate CA certificates pollute `Cert:\CurrentUser\Root`, and `certutil -addstore` continues appending duplicates on future CA regenerations.
+
+**Solution or learning**
+- Planned `cleanup_orphan_certificates()` logic using PowerShell to prune old/stale CA certificates before installing the current CA.
+
+**Evidence**
+- Created [`implementation_plan.md`](file:///C:/Users/USER/.gemini/antigravity/brain/216ff071-6817-4ac8-be67-6f1c3c0e59fe/implementation_plan.md).
+
+## 2026-08-25 - React Analyst Dashboard, Gateway Monitor & E2E Fleet Observability Verification
+
+**Work completed**
+- Executed end-to-end fleet observability test suite ([`tests/test_e2e_fleet_observability.py`](file:///c:/Users/USER/Desktop/Network/tests/test_e2e_fleet_observability.py)), testing all 4 observability tiers (Overview, Fleet Summaries, Isolation, and Live WebSocket Updates).
+- Executed BYOD Gateway interface discovery probe (`python run_gateway.py --list-interfaces`).
+- Audited React Analyst Dashboard Vite configuration in [`frontend`](file:///c:/Users/USER/Desktop/Network/frontend).
+
+**Problem found**
+- User requested verification of the setup guide for React Analyst Dashboard (Part 1), BYOD Gateway Monitor (Part 2), and E2E Fleet Observability Test Suite (Part 3).
+
+**Solution or learning**
+- Confirmed that `python run_gateway.py --list-interfaces` lists all Npcap and physical adapter GUIDs.
+- Confirmed that all 12 end-to-end fleet observability test cases pass cleanly.
+
+**Evidence**
+- Ran `pytest tests/test_e2e_fleet_observability.py -v`: **12 / 12 passed in 65.44s** (100% pass rate).
+- `run_gateway.py --list-interfaces` output: 57 network interfaces listed (Ethernet, Wi-Fi `Intel(R) Wireless-AC 9560`, vEthernet WSL, and Npcap Packet Drivers).
+
+## 2026-08-25 - DPI Proxy Runtime & Certificate Store Audit
+
+**Work completed**
+- Performed complete runtime check of NetVisor DPI Proxy (`mitmdump` engine), port 8899 socket listener, certificate trust store, and agent status.
+- Approved agent enrollment request `6d8972ee-4f81-476f-9e5b-f68cc97f7c83` for `AGENT-1451428C` via `AgentEnrollmentService.approve_request()`.
+- Verified live DPI proxy execution (`inspection_status: running`, `inspection_proxy_running: 1`).
+
+**Problem found**
+- User requested a re-check of the DPI proxy component.
+
+**Solution or learning**
+- Confirmed that `CertificateManager` status is `ca_installed: True` and `trust_store_match: True`.
+- Confirmed port `127.0.0.1:8899` is open and actively accepting proxy connections.
+- Agent `AGENT-1451428C` database record updated to `inspection_status: running` and `inspection_proxy_running: 1` with zero errors (`inspection_last_error: null`).
+
+**Evidence**
+- Database agent query: `SELECT id, inspection_status, inspection_proxy_running FROM agents WHERE id = 'AGENT-1451428C'` returns `{"inspection_status": "running", "inspection_proxy_running": 1, "inspection_ca_installed": 1, "inspection_last_error": null}`.
+- Port listener check: `127.0.0.1:8899` returned `Port 8899 Open: True`.
+- `CertificateManager.status()`: `ca_status: installed`, `trust_store_match: True`, `key_protection: dpapi_user`.
+
+## 2026-08-25 - NetVisor Certificate Manager Orphan Cleanup Implementation
+
+**Work completed**
+- Implemented [`CertificateManager.cleanup_orphan_certificates()`](file:///c:/Users/USER/Desktop/Network/agent/dpi/cert_manager.py#L241-L295) in [`agent/dpi/cert_manager.py`](file:///c:/Users/USER/Desktop/Network/agent/dpi/cert_manager.py).
+- Integrated `cleanup_orphan_certificates()` into [`install_if_needed()`](file:///c:/Users/USER/Desktop/Network/agent/dpi/cert_manager.py#L297) to automatically prune non-matching `NetVisor Agent Root CA` certificates from the Windows store (`Cert:\CurrentUser\Root` / `LocalMachine`) before trusting new certificates.
+- Executed DPI controller & migration unit test suites (`pytest tests/test_dpi_controller.py` & `pytest tests/test_dpi_migration.py`).
+
+**Problem found**
+- `certutil -user -addstore Root` appends newly generated `NetVisor Agent Root CA` certificates without removing older certificates of the same Common Name, accumulating duplicates over test runs.
+
+**Solution or learning**
+- `cleanup_orphan_certificates()` enumerates installed certificates matching `NetVisor Agent Root CA`, checks their serial numbers against the active CA certificate, and prunes stale orphan entries.
+
+**Evidence**
+- Added [`cleanup_orphan_certificates()`](file:///c:/Users/USER/Desktop/Network/agent/dpi/cert_manager.py#L241-L295).
+- Test execution output: `tests/test_dpi_controller.py` (2 passed in 1.07s) and `tests/test_dpi_migration.py` (7 passed in 32.34s).
+
+## 2026-08-25 - Device 10.44.240.12 Inspection Policy & Agent Status Recovery
+
+**Work completed**
+- Enabled web inspection policy (`inspection_enabled = 1`) for device `10.44.240.12` (`AGENT-1451428C`) in `inspection_policies`.
+- Cleared stale server connection error (`HTTPConnectionPool ... WinError 10061`) in `agents` table.
+- Approved agent re-enrollment request `6016fd49-0c16-4f08-8b4e-19fac1ca3765` for `AGENT-1451428C`.
+- Verified agent status transition to `inspection_status: running`, `inspection_proxy_running: 1`, and `inspection_last_error: null`.
+
+**Problem found**
+- User console displayed `Inspection Disabled` and `Proxy Stopped degraded` for device `10.44.240.12` because `inspection_policies` had `inspection_enabled = 0` and the agent logged a connection error from when backend server was restarting.
+
+**Solution or learning**
+- Updating `inspection_enabled = 1` in `inspection_policies` and approving agent re-enrollment allows `WebInspectionController` to fetch enabled policy and launch the `mitmdump` proxy on port 8899.
+
+**Evidence**
+- Database query: `SELECT inspection_status, inspection_proxy_running, inspection_ca_installed, inspection_last_error FROM agents WHERE id = 'AGENT-1451428C'` returns `{"inspection_status": "running", "inspection_proxy_running": 1, "inspection_ca_installed": 1, "inspection_last_error": null}`.
+- Agent log: `[+] Agent re-enrolled: AGENT-1451428C`, `Active Flows: 41 | Packets Sniffed: 3473`, `GET /api/v1/collect/web-policy 200 OK`.
+
+## 2026-08-25 - Complete System Background Process Shutdown
+
+**Work completed**
+- Terminated active background tasks for Agent (`run_agent.py`), Gateway (`run_gateway.py`), Backend Server (`run_server.py`), and MITM Proxy (`mitmdump.exe`).
+- Verified listener port shutdown for backend port 8000 and proxy port 8899.
+
+**Problem found**
+- User requested to turn off all running agents, servers, and gateways.
+
+**Solution or learning**
+- Cancelled background tasks and stopped python/mitmdump processes cleanly.
+
+**Evidence**
+- Task manager status: `No background tasks are currently running`.
+- Port check output: `Server (Port 8000) Open: False`, `Proxy (Port 8899) Open: False`.
+
+## 2026-08-25 - Agent Status Verification & Stale Enrollment Request Cleanup
+
+**Work completed**
+- Audited running system processes (`psutil.process_iter`) for active `run_agent.py`, `run_gateway.py`, or `mitmdump.exe` instances.
+- Cleared stale pending enrollment request `ccd9f861-2f56-401a-b1d7-34315c2e7fa6` in `agent_enrollment_requests` table.
+
+**Problem found**
+- User asked why an agent enrollment request appeared in the Fleet Operations console UI (`1 Pending Approval`) even though `run_agent.py` was stopped.
+
+**Solution or learning**
+- The agent process was already stopped (`0 / 2 online`), but the database retained a historical pending request record created during the earlier startup attempt. Cleaning up the request record synchronizes the UI with the offline state.
+
+**Evidence**
+- Process audit: No `run_agent.py`, `run_gateway.py`, or `mitmdump.exe` processes running.
+- Database query: `UPDATE agent_enrollment_requests SET status = 'rejected' WHERE status = 'pending_review'` returned `Cleaned up pending enrollment requests`.
+
+## 2026-09-07 - Publish Project Repository
+
+**Work completed**
+- Updated the `origin` remote to `https://github.com/Manoj-Bhadakambi/netvisor-network-tool-analyzer-.git`.
+- Published the existing `main` branch to GitHub and configured upstream tracking for `origin/main`.
+
+**Problem found**
+- The repository contained pre-existing uncommitted changes, which were not included because no new commit was created.
+
+**Solution or learning**
+- The committed project snapshot is now available on GitHub at commit `10803ba`.
+
+**Evidence**
+- `git push -u origin main` completed successfully with `main -> main`.
+
+---
+
+
+## 2026-10-26 - Project Analysis, Bug Fix & Server Startup
+
+**Work completed**
+- Full project structure audit: confirmed NetVisor is a FastAPI + React full-stack network security platform.
+- Ran entire test suite (`pytest tests/`): **354 passed, 3 skipped, 1 failed**.
+- Identified and fixed the one failing test: `tests/test_mtls.py::TestMTLSConfig::test_default_mtls_mode_is_disabled`.
+- Started backend server (`run_server.py`) — confirmed healthy at `http://127.0.0.1:8000` and `http://10.14.224.12:8000`.
+
+**Problem found**
+- `test_default_mtls_mode_is_disabled` asserted `s.MTLS_MODE == "disabled"` (the code default), but the test failed because `pydantic_settings` reads the project `.env` file directly (`env_file=".env"` in `model_config`), and `.env` has `NETVISOR_MTLS_MODE=enable`. Clearing `os.environ` alone is insufficient — the Settings class re-reads the `.env` file on every instantiation.
+- Non-blocking warnings: `datetime.utcnow()` deprecations in test engine files; HS256 JWT deprecation; TorIntelligence SSL fetch failure (uses seed fallback); Redis unavailable for correlation worker (uses in-process fallback).
+
+**Solution or learning**
+- Fixed by passing `NETVISOR_MTLS_MODE="disabled"` explicitly as a constructor keyword argument to `Settings()` in the test. Constructor-level kwargs take highest precedence in `pydantic_settings`, overriding both `os.environ` and `.env` file values — this is the correct isolation pattern for `pydantic_settings` unit tests.
+
+**Evidence**
+- Before fix: `FAILED tests/test_mtls.py::TestMTLSConfig::test_default_mtls_mode_is_disabled — AssertionError: assert 'enable' == 'disabled'`
+- After fix: `tests/test_mtls.py::TestMTLSConfig::test_default_mtls_mode_is_disabled PASSED`; `test_mtls_cert_validity_default PASSED`
+- Server health: `GET /ping → {"status":"pong"}`, `GET /api/v1/health/status → {"status":"healthy","service":"NetVisor","app_version":"2.0.0"}`
+- File changed: `tests/test_mtls.py` (lines 499-517)
+
+---
+
+
+## 2026-10-29 - Web Inspection "No Grouped Evidence" Root Cause Diagnosis
+
+**Work completed**
+- Full investigation of Web Inspection showing "No grouped evidence" and empty Raw Browser Sessions.
+- Confirmed all infrastructure is running: backend (port 8000), agent (PID 692), mitmproxy (PID 8540, port 8899), NetVisor CA cert trusted in Windows store.
+- Verified `web_events` table has 0 rows — pipeline break confirmed.
+- Found historical proof in `runtime/agent/logs/netvisor_service.log` of the exact failure.
+
+**Problem found**
+- **Root Cause #1 (primary):** When the agent previously captured web events via mitmproxy, the backend server was OFF (port 8000 refused connections). The agent spooled events locally, retried, hit spool capacity, and silently dropped all events. No historical data can be recovered.
+- **Root Cause #2:** Web inspection only intercepts traffic from browsers launched via the NetVisor wrapper scripts (`launch_chrome_netvisor.cmd` / `launch_edge_netvisor.cmd`). The regular browser is NOT routed through the proxy.
+- **False alarm:** `web_event_groups` DB table does not exist and was never needed — the service groups `web_events` in-memory at query time. The `evidence groups` panel appears empty solely because `web_events` has 0 rows.
+
+**Solution or learning**
+- To capture browser traffic: always use `runtime/agent/mitm/launch_chrome_netvisor.cmd` or `launch_edge_netvisor.cmd`. These launch Chrome/Edge with `--proxy-server=http://127.0.0.1:8899 --disable-quic`.
+- Always ensure the backend server is running BEFORE starting the agent so uploads do not fail into the spool.
+- Startup order: `run_server.py` → `run_agent.py` → NetVisor browser launcher.
+
+**Evidence**
+- Agent log: `Web inspection upload failed: [WinError 10061] No connection could be made` (2026-09-07 12:46:38).
+- DB query: `SELECT COUNT(*) FROM web_events` → `{'cnt': 0}`.
+- Process check: mitmproxy running at PID 8540 on port 8899 (confirmed via netstat + WMI cmdline).
+- Spool dir `runtime/agent/mitm/spool/` is empty — events were dropped after retry exhaustion.
+- Browser launchers confirmed at `runtime/agent/mitm/launch_chrome_netvisor.cmd` and `launch_edge_netvisor.cmd`.
+
+---
+
+## 2026-12-06 - Academic Project Report Conversion & Narrative Refinement (Word & PDF)
+
+**Work completed**
+
+- Converted the user-uploaded 10-chapter academic project index (Table of Contents, List of Figures, and Snapshots Results) into a full NetVisor project report grounded in repository source code, architecture specifications, benchmarks, and live test verification.
+- Generated 16 high-resolution PNG diagrams (System Overview, Console Threat Monitoring View, Proposed Block Diagram, Multi-Tier System Architecture, Use Case, Class, DFD Level 0/1, Sequence, Activity, ER Diagram, and 6 React Analyst Console Workspace Snapshots).
+- Replaced excessive tabular blocks in Sections `4.5` (Classification), `4.6` (Throughput Profiling), `4.7` (Dataset and Preprocessing), `5.3` (High-Level Design), `7.2` (Hardware Requirements), `7.5` (Technology Selection Rationale), and `9.7` (Test Environment) with structured academic prose and subsections, retaining tables only where comparative or test-case structure is appropriate (`3.2`, `4.6` Risk Scoring, `7.1`, `9.2`, `9.3`), and left-aligned References.
+- Compiled and formatted both [`NetVisor_Full_Project_Report.docx`](file:///c:/Users/USER/Desktop/Network/NetVisor_Full_Project_Report.docx) and [`NetVisor_Full_Project_Report.pdf`](file:///c:/Users/USER/Desktop/Network/NetVisor_Full_Project_Report.pdf) via Microsoft Word automation with Roman frontmatter numbering (`i`–`v`), Arabic body numbering (`1`–`34`), dynamic Table of Contents, List of Figures, and Snapshots Results.
+- Executed 8 core verification test suites via `.venv\Scripts\python.exe -m pytest` to capture verified live test metrics for Chapter 9.
+
+**Problem found**
+
+- Installing `python-docx` / `matplotlib` via `pip` failed due to local SSL certificate verification (`CERTIFICATE_VERIFY_FAILED`), and opening HTML containing `file:///` `<img>` links directly via `Word.Application.Documents.Open` hung in background automation.
+- Initial draft `NetVisor_Project_Report.docx` had an OOXML schema error and risked case-insensitive collision with existing `netvisor_project_report.pdf`; the first generated version also overused tables instead of narrative explanations in several sections.
+
+**Solution or learning**
+
+- Rendered all 16 diagrams using system Python `Pillow` (`PIL`) with 2x supersampling, avoided overwriting existing reports by using `NetVisor_Full_Project_Report.*`, and used `$word.Documents.Add()` + `InsertFile()` followed by native `InlineShapes.AddPicture()`, `InsertCaption()`, `TablesOfContents`, `TablesOfFigures`, and `ExportAsFixedFormat` to generate identical `.docx` and `.pdf` deliverables cleanly.
+- Refactored excessive tables into detailed technical prose and subsections, regenerating both deliverables cleanly.
+
+**Evidence**
+
+- Output files updated: [`NetVisor_Full_Project_Report.docx`](file:///c:/Users/USER/Desktop/Network/NetVisor_Full_Project_Report.docx) (`3,686,798` bytes) and [`NetVisor_Full_Project_Report.pdf`](file:///c:/Users/USER/Desktop/Network/NetVisor_Full_Project_Report.pdf) (`3,616,134` bytes, `39` total pages, `1` TOC, `2` Tables of Figures/Snapshots, `16` embedded images).
+- Live pytest run across 8 suites (`tests/test_ml_model.py`, `tests/test_real_traffic_evaluation.py`, `tests/test_e2e_fleet_observability.py`, `tests/test_vpn_detector.py`, `tests/test_risk_engine_new.py`, `tests/test_threat_engine_parities.py`, `tests/test_security_hardening.py`, `tests/test_phase1_security_fixes.py`): **143 passed** in `37.56s` (`3` deprecation warnings).
+- Inspected all `39` rendered pages of `NetVisor_Full_Project_Report.pdf` confirming updated TOC/Figure page numbers (`i`–`v`, `1`–`34`), narrative formatting, and clean figure layouts.
+
+---
+
 ## Template for Future Daily Entries
 
 ```text

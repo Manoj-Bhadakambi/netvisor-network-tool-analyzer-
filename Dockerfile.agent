@@ -1,5 +1,5 @@
 # Multi-stage build for NetVisor Agent
-FROM python:3.11-slim AS builder
+FROM python:3.12-slim AS builder
 
 WORKDIR /build
 
@@ -9,7 +9,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libpcap-dev \
     && rm -rf /var/lib/apt/lists/*
 
-# Copy requirements
+# Copy requirements and dependencies
+COPY requirements/ ./requirements/
 COPY requirements-agent.txt .
 
 # Create a complete offline wheelhouse, including transitive dependencies.
@@ -17,7 +18,7 @@ RUN pip wheel --no-cache-dir --wheel-dir /build/wheels -r requirements-agent.txt
 
 
 # Runtime stage
-FROM python:3.11-slim
+FROM python:3.12-slim
 
 WORKDIR /app
 
@@ -31,6 +32,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # Copy wheels from builder
 COPY --from=builder /build/wheels /wheels
+COPY --from=builder /build/requirements/ ./requirements/
 COPY --from=builder /build/requirements-agent.txt .
 
 # Install Python packages without reaching the network in the runtime stage.

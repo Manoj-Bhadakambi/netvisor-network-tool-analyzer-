@@ -217,21 +217,20 @@ class WebInspectionController:
                 except Exception:
                     pass
                 if not is_admin:
-                    last_error = "Local Capture mode requires Administrator privileges."
-                    logger.error(last_error)
+                    logger.warning("Local Capture mode (%s) requires Administrator privileges. Falling back to regular proxy mode on port %s.", capture_mode, self.proxy_port)
+                    capture_mode = "regular"
 
-            if capture_mode == "regular" or is_admin:
-                if not ca_installed:
-                    ca_installed, install_error = self.cert_manager.install_if_needed()
-                    if install_error:
-                        last_error = install_error
+            if not ca_installed:
+                ca_installed, install_error = self.cert_manager.install_if_needed()
+                if install_error:
+                    last_error = install_error
 
-                proxy_running, proxy_error = self.proxy_manager.start(
-                    allowed_domains=self.current_policy.allowed_domains,
-                    snippet_max_bytes=self.current_policy.snippet_max_bytes,
-                )
-                if proxy_error:
-                    last_error = proxy_error
+            proxy_running, proxy_error = self.proxy_manager.start(
+                allowed_domains=self.current_policy.allowed_domains,
+                snippet_max_bytes=self.current_policy.snippet_max_bytes,
+            )
+            if proxy_error:
+                last_error = proxy_error
 
             if proxy_running and ca_installed:
                 status = "running"
@@ -305,6 +304,7 @@ class WebInspectionController:
         live_metrics = self._live_metrics()
         snapshot.update(
             {
+                "inspection_enabled": bool(self.current_policy.inspection_enabled),
                 "proxy_running": bool(snapshot.get("proxy_running") or live_metrics.get("proxy_running")),
                 "proxy_pid": live_metrics.get("proxy_pid"),
                 "proxy_port": live_metrics.get("proxy_port"),

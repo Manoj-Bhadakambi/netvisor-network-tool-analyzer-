@@ -3,12 +3,60 @@ from pathlib import Path
 from typing import Any, Union
 import warnings
 
+import logging
+from pathlib import Path
+
 from jose import jwt
 from cryptography.hazmat.primitives import serialization
 import bcrypt
 import uuid
 
-from .config import get_settings, set_settings, Settings
+from .config import get_settings, set_settings, Settings, PROJECT_ROOT
+
+logger = logging.getLogger("netvisor.security")
+
+
+def ensure_jwt_keys(settings: Settings = None) -> None:
+    """Ensure RSA private and public keys exist for RS256 algorithm. Auto-generates keypair if missing."""
+    s = settings or get_settings()
+    if s.JWT_ALGORITHM.upper() != "RS256":
+        return
+
+    # If inline keys are supplied, nothing to generate
+    if s.JWT_PRIVATE_KEY and s.JWT_PUBLIC_KEY:
+        return
+
+    priv_path = Path(s.JWT_PRIVATE_KEY_PATH) if s.JWT_PRIVATE_KEY_PATH else (PROJECT_ROOT / "runtime" / "keys" / "jwt_private.pem")
+    pub_path = Path(s.JWT_PUBLIC_KEY_PATH) if s.JWT_PUBLIC_KEY_PATH else (PROJECT_ROOT / "runtime" / "keys" / "jwt_public.pem")
+
+    if priv_path.exists() and pub_path.exists():
+        return
+
+    try:
+        from cryptography.hazmat.primitives.asymmetric import rsa
+
+        priv_path.parent.mkdir(parents=True, exist_ok=True)
+        pub_path.parent.mkdir(parents=True, exist_ok=True)
+
+        private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        private_pem = private_key.private_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PrivateFormat.PKCS8,
+            encryption_algorithm=serialization.NoEncryption(),
+        )
+        public_pem = private_key.public_key().public_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+
+        if not priv_path.exists():
+            priv_path.write_bytes(private_pem)
+            logger.info("Generated default RS256 private key at %s", priv_path)
+        if not pub_path.exists():
+            pub_path.write_bytes(public_pem)
+            logger.info("Generated default RS256 public key at %s", pub_path)
+    except Exception as e:
+        logger.warning("Could not auto-generate JWT RS256 keypair: %s", e)
 
 
 def _load_private_key(settings: Settings = None) -> bytes:
@@ -16,13 +64,12 @@ def _load_private_key(settings: Settings = None) -> bytes:
     s = settings or get_settings()
     if s.JWT_PRIVATE_KEY:
         return s.JWT_PRIVATE_KEY.encode()
-    if s.JWT_PRIVATE_KEY_PATH:
-        key_path = Path(s.JWT_PRIVATE_KEY_PATH)
-        if not key_path.is_file():
-            raise RuntimeError(
-                f"Configured NETVISOR_JWT_PRIVATE_KEY_PATH does not exist or is not a file: {s.JWT_PRIVATE_KEY_PATH}"
-            )
-        with open(key_path, "rb") as f:
+    if s.JWT_PRIVATE_KEY_PATH and Path(s.JWT_PRIVATE_KEY_PATH).is_file():
+        with open(s.JWT_PRIVATE_KEY_PATH, "rb") as f:
+            return f.read()
+    ensure_jwt_keys(s)
+    if s.JWT_PRIVATE_KEY_PATH and Path(s.JWT_PRIVATE_KEY_PATH).is_file():
+        with open(s.JWT_PRIVATE_KEY_PATH, "rb") as f:
             return f.read()
     raise RuntimeError("No JWT private key configured. Set NETVISOR_JWT_PRIVATE_KEY or NETVISOR_JWT_PRIVATE_KEY_PATH.")
 
@@ -32,13 +79,12 @@ def _load_public_key(settings: Settings = None) -> bytes:
     s = settings or get_settings()
     if s.JWT_PUBLIC_KEY:
         return s.JWT_PUBLIC_KEY.encode()
-    if s.JWT_PUBLIC_KEY_PATH:
-        key_path = Path(s.JWT_PUBLIC_KEY_PATH)
-        if not key_path.is_file():
-            raise RuntimeError(
-                f"Configured NETVISOR_JWT_PUBLIC_KEY_PATH does not exist or is not a file: {s.JWT_PUBLIC_KEY_PATH}"
-            )
-        with open(key_path, "rb") as f:
+    if s.JWT_PUBLIC_KEY_PATH and Path(s.JWT_PUBLIC_KEY_PATH).is_file():
+        with open(s.JWT_PUBLIC_KEY_PATH, "rb") as f:
+            return f.read()
+    ensure_jwt_keys(s)
+    if s.JWT_PUBLIC_KEY_PATH and Path(s.JWT_PUBLIC_KEY_PATH).is_file():
+        with open(s.JWT_PUBLIC_KEY_PATH, "rb") as f:
             return f.read()
     raise RuntimeError("No JWT public key configured. Set NETVISOR_JWT_PUBLIC_KEY or NETVISOR_JWT_PUBLIC_KEY_PATH.")
 

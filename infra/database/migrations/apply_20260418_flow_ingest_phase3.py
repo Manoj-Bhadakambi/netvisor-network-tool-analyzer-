@@ -7,7 +7,7 @@ from mysql.connector import Error
 
 def _find_project_root(script_path: Path) -> Path:
     for parent in script_path.resolve().parents:
-        if (parent / "app").exists() and (parent / "shared").exists():
+        if ((parent / "backend").exists() or (parent / "app").exists()) and (parent / "shared").exists():
             return parent
     return script_path.resolve().parents[2]
 

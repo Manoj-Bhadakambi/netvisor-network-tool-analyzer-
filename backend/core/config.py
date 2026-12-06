@@ -18,8 +18,14 @@ class Settings(BaseSettings):
     JWT_ALGORITHM: str = Field(default="RS256", validation_alias="NETVISOR_JWT_ALGORITHM")
     JWT_PRIVATE_KEY: str = Field(default="", validation_alias="NETVISOR_JWT_PRIVATE_KEY")
     JWT_PUBLIC_KEY: str = Field(default="", validation_alias="NETVISOR_JWT_PUBLIC_KEY")
-    JWT_PRIVATE_KEY_PATH: str = Field(default="", validation_alias="NETVISOR_JWT_PRIVATE_KEY_PATH")
-    JWT_PUBLIC_KEY_PATH: str = Field(default="", validation_alias="NETVISOR_JWT_PUBLIC_KEY_PATH")
+    JWT_PRIVATE_KEY_PATH: str = Field(
+        default=str(PROJECT_ROOT / "runtime" / "keys" / "jwt_private.pem"),
+        validation_alias="NETVISOR_JWT_PRIVATE_KEY_PATH",
+    )
+    JWT_PUBLIC_KEY_PATH: str = Field(
+        default=str(PROJECT_ROOT / "runtime" / "keys" / "jwt_public.pem"),
+        validation_alias="NETVISOR_JWT_PUBLIC_KEY_PATH",
+    )
     ENVIRONMENT: str = Field(default="production", validation_alias="NETVISOR_ENVIRONMENT")
     TRUSTED_PROXIES: str = Field(default="127.0.0.1,::1", validation_alias="NETVISOR_TRUSTED_PROXIES")
     AGENT_API_KEY: str = Field(default="", validation_alias="AGENT_API_KEY")
@@ -76,6 +82,7 @@ class Settings(BaseSettings):
     )
 
     DB_HOST: str = Field(default="localhost", validation_alias="NETVISOR_DB_HOST")
+    DB_PORT: int = Field(default=3306, validation_alias="NETVISOR_DB_PORT")
     DB_USER: str = Field(default="root", validation_alias="NETVISOR_DB_USER")
     DB_PASSWORD: str = Field(default="", validation_alias="NETVISOR_DB_PASSWORD")
     DB_NAME: str = Field(default="network_security", validation_alias="NETVISOR_DB_NAME")
@@ -196,12 +203,14 @@ class Settings(BaseSettings):
         
         # JWT key validation for RS256
         if self.JWT_ALGORITHM.upper() == "RS256":
-            has_private_key = bool(self.JWT_PRIVATE_KEY or self.JWT_PRIVATE_KEY_PATH)
-            has_public_key = bool(self.JWT_PUBLIC_KEY or self.JWT_PUBLIC_KEY_PATH)
+            from .security import ensure_jwt_keys
+            ensure_jwt_keys(self)
+            has_private_key = bool(self.JWT_PRIVATE_KEY or (self.JWT_PRIVATE_KEY_PATH and Path(self.JWT_PRIVATE_KEY_PATH).exists()))
+            has_public_key = bool(self.JWT_PUBLIC_KEY or (self.JWT_PUBLIC_KEY_PATH and Path(self.JWT_PUBLIC_KEY_PATH).exists()))
             if not has_private_key:
-                errors.append("RS256 requires NETVISOR_JWT_PRIVATE_KEY or NETVISOR_JWT_PRIVATE_KEY_PATH")
+                errors.append("RS256 requires NETVISOR_JWT_PRIVATE_KEY or valid NETVISOR_JWT_PRIVATE_KEY_PATH")
             if not has_public_key:
-                errors.append("RS256 requires NETVISOR_JWT_PUBLIC_KEY or NETVISOR_JWT_PUBLIC_KEY_PATH")
+                errors.append("RS256 requires NETVISOR_JWT_PUBLIC_KEY or valid NETVISOR_JWT_PUBLIC_KEY_PATH")
         
         # Magic number documentation (Issue #18)
         # 30 min session: Reasonable for security; configurable per deployment

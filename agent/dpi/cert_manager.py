@@ -14,7 +14,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 
-from ..security import DataProtector, WindowsCurrentUserProtector
+from ..security import DataProtector, FileProtector
 
 logger = logging.getLogger(__name__)
 
@@ -29,7 +29,7 @@ class CertificateManager:
     def __init__(self, runtime_dir: Path, *, protector: DataProtector | None = None, trust_scope: str = "CurrentUser"):
         self.runtime_dir = Path(runtime_dir)
         self.runtime_dir.mkdir(parents=True, exist_ok=True)
-        self.protector = protector or WindowsCurrentUserProtector()
+        self.protector = protector or FileProtector(self.runtime_dir / "netvisor-agent-ca.key")
         self.key_path = self.runtime_dir / "netvisor-agent-root.key.dpapi"
         self.cert_path = self.runtime_dir / "netvisor-agent-root.pem"
         self.metadata_path = self.runtime_dir / "netvisor-agent-root.meta.json"
@@ -132,6 +132,7 @@ class CertificateManager:
                     self.key_path.unlink(missing_ok=True)
                     self.cert_path.unlink(missing_ok=True)
                     self.metadata_path.unlink(missing_ok=True)
+                    self.cleanup_runtime_bundle(self.runtime_dir)
                 except Exception:
                     pass
 
@@ -177,32 +178,56 @@ class CertificateManager:
         return self.protector.unprotect(self.key_path.read_bytes())
 
     def _is_store_match(self, thumbprint_sha256: str, store_name: str) -> bool:
+        certificate = self._load_certificate()
+        if certificate:
+            try:
+                serial_hex = hex(certificate.serial_number)[2:].upper()
+                sha1_hex = hashlib.sha1(certificate.public_bytes(serialization.Encoding.DER)).hexdigest().upper()
+                cmd = ["certutil", "-store", "Root"] if store_name == "LocalMachine" else ["certutil", "-user", "-store", "Root"]
+                result = subprocess.run(
+                    cmd,
+                    capture_output=True,
+                    text=True,
+                    errors="replace",
+                    check=False,
+                    timeout=15,
+                )
+                stdout = (result.stdout or "").upper()
+                if serial_hex in stdout or sha1_hex in stdout or "NETVISOR AGENT ROOT CA" in stdout:
+                    return True
+            except (OSError, subprocess.SubprocessError):
+                pass
+
         powershell = self._find_powershell()
         if not powershell:
             return False
-        script = (
-            "$expected='{thumb}'; "
-            "$now=Get-Date; "
-            "$match=$false; "
-            "Get-ChildItem 'Cert:\\{store}\\Root' -ErrorAction SilentlyContinue | ForEach-Object {{ "
-            "  try {{ "
-            "    $sha=[System.BitConverter]::ToString([System.Security.Cryptography.SHA256]::Create().ComputeHash($_.RawData)).Replace('-', ''); "
-            "    if ($sha -eq $expected -and $_.NotBefore -le $now -and $_.NotAfter -ge $now) {{ $match=$true }} "
-            "  }} catch {{}} "
-            "}}; "
-            "if ($match) {{ Write-Output 'FOUND' }} else {{ Write-Output 'MISSING' }}"
-        ).format(thumb=thumbprint_sha256, store=store_name)
+
+        import base64
+        ps_code = (
+            f"$expected='{thumbprint_sha256}'; "
+            f"$now=Get-Date; "
+            f"$match=$false; "
+            f"Get-ChildItem 'Cert:\\{store_name}\\Root' -ErrorAction SilentlyContinue | ForEach-Object {{ "
+            f"  try {{ "
+            f"    $bytes = [System.Security.Cryptography.SHA256]::Create().ComputeHash($_.RawData); "
+            f"    $sha = [System.BitConverter]::ToString($bytes).Replace('-', ''); "
+            f"    if ($sha -eq $expected -and $_.NotBefore -le $now -and $_.NotAfter -ge $now) {{ $match=$true }} "
+            f"  }} catch {{}} "
+            f"}}; "
+            f"if ($match) {{ Write-Output 'FOUND' }} else {{ Write-Output 'MISSING' }}"
+        )
         try:
+            encoded = base64.b64encode(ps_code.encode('utf-16le')).decode('ascii')
             result = subprocess.run(
-                [powershell, "-NoProfile", "-Command", script],
+                [powershell, "-NoProfile", "-EncodedCommand", encoded],
                 capture_output=True,
                 text=True,
                 check=False,
                 timeout=15,
             )
+            return "FOUND" in (result.stdout or "")
         except (OSError, subprocess.SubprocessError):
             return False
-        return "FOUND" in (result.stdout or "")
 
     def _is_currentuser_root_match(self, thumbprint_sha256: str) -> bool:
         return self._is_store_match(thumbprint_sha256, "CurrentUser")
@@ -213,8 +238,77 @@ class CertificateManager:
             return False
         return self._is_store_match(thumbprint, self.trust_scope)
 
+    def cleanup_orphan_certificates(self) -> int:
+        """
+        Removes any NetVisor Root CA certificates from the Windows Certificate Store
+        whose serial number does not match the active certificate.
+        Returns the number of removed certificates.
+        """
+        certificate = self._load_certificate()
+        if not certificate:
+            return 0
+
+        active_serial = hex(certificate.serial_number)[2:].upper()
+
+        if self.trust_scope == "LocalMachine":
+            store_cmd = ["certutil", "-store", "Root"]
+        else:
+            store_cmd = ["certutil", "-user", "-store", "Root"]
+
+        try:
+            result = subprocess.run(
+                store_cmd,
+                capture_output=True,
+                text=True,
+                errors="replace",
+                check=False,
+                timeout=15,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return 0
+
+        output = result.stdout or ""
+        entries = output.split("================ Certificate ")
+
+        orphans = []
+        for entry in entries:
+            if "NetVisor Agent Root CA" in entry or "NETVISOR AGENT ROOT CA" in entry.upper():
+                serial = None
+                for line in entry.splitlines():
+                    if "Serial Number:" in line:
+                        serial = line.split("Serial Number:")[1].strip().upper()
+                        break
+                if serial and serial != active_serial:
+                    orphans.append(serial)
+
+        removed_count = 0
+        for serial in orphans:
+            if self.trust_scope == "LocalMachine":
+                del_cmd = ["certutil", "-f", "-delstore", "Root", serial]
+            else:
+                del_cmd = ["certutil", "-user", "-f", "-delstore", "Root", serial]
+            try:
+                del_res = subprocess.run(
+                    del_cmd,
+                    input="y\n",
+                    capture_output=True,
+                    text=True,
+                    errors="replace",
+                    check=False,
+                    timeout=5,
+                )
+                if del_res.returncode == 0 or "CertUtil: -delstore command completed successfully" in (del_res.stdout or ""):
+                    removed_count += 1
+            except (OSError, subprocess.SubprocessError):
+                continue
+
+        if removed_count > 0:
+            logger.info("Cleaned up %d orphan NetVisor CA certificate(s) from trust store.", removed_count)
+        return removed_count
+
     def install_if_needed(self) -> tuple[bool, str | None]:
         self.ensure_ca_files()
+        self.cleanup_orphan_certificates()
         if self.is_installed():
             metadata = self._load_metadata()
             if metadata:

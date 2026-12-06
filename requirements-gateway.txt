@@ -1,1 +1,2 @@
 -r requirements/gateway.txt
+-r requirements/agent.txt

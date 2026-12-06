@@ -2,10 +2,16 @@
 # NetVisor Local Capture Smoke Test
 # Run this script as Administrator
 
+$ProjectRoot = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Definition }
+if (-not $ProjectRoot) { $ProjectRoot = Get-Location }
+$MitmExe = if (Test-Path "$ProjectRoot\.venv\Scripts\mitmdump.exe") { "$ProjectRoot\.venv\Scripts\mitmdump.exe" } else { (Get-Command mitmdump).Source }
+$MitmDir = "$ProjectRoot\runtime\agent\mitm"
+$AddonPath = "$ProjectRoot\agent\dpi\mitm_addon.py"
+
 Write-Host "=== NetVisor Local Capture Smoke Test ===" -ForegroundColor Cyan
-Write-Host "confdir : C:\Users\prem\Network\runtime\agent\mitm" -ForegroundColor Yellow
+Write-Host "confdir : $MitmDir" -ForegroundColor Yellow
 Write-Host "mode    : local:chrome.exe" -ForegroundColor Yellow
-Write-Host "addon   : C:\Users\prem\Network\agent\dpi\mitm_addon.py" -ForegroundColor Yellow
+Write-Host "addon   : $AddonPath" -ForegroundColor Yellow
 Write-Host ""
 Write-Host "Steps:" -ForegroundColor Green
 Write-Host "  1. Kill all Chrome processes first (close Chrome manually)"
@@ -28,8 +34,8 @@ Write-Host "Admin check: PASSED" -ForegroundColor Green
 Write-Host "Starting mitmdump in Local Capture mode..." -ForegroundColor Cyan
 Write-Host "-------------------------------------------"
 
-& "C:\Users\prem\Network\.venv\Scripts\mitmdump.exe" `
-    --set confdir="C:\Users\prem\Network\runtime\agent\mitm" `
+& $MitmExe `
+    --set confdir="$MitmDir" `
     --mode "local:chrome.exe" `
-    -s "C:\Users\prem\Network\agent\dpi\mitm_addon.py" `
+    -s "$AddonPath" `
     -v

@@ -428,13 +428,15 @@ def test_api_overview_endpoint_resilience_under_db_failure(authenticated_client)
     Verify GET /api/v1/dashboard/overview handles DB query failure gracefully
     and returns 200 with fallback empty summaries rather than crashing with 500 error.
     """
-    with patch("backend.api.dashboard.get_db_connection") as mock_get_db:
-        mock_conn = MagicMock()
-        mock_cursor = MagicMock()
-        mock_cursor.fetchall.side_effect = Exception("DB Connection Lost / Query Timeout")
-        mock_conn.cursor.return_value = mock_cursor
-        mock_get_db.return_value = mock_conn
+    from backend.db.session import get_db
 
+    mock_conn = MagicMock()
+    mock_cursor = MagicMock()
+    mock_cursor.fetchall.side_effect = Exception("DB Connection Lost / Query Timeout")
+    mock_conn.cursor.return_value = mock_cursor
+
+    app.dependency_overrides[get_db] = lambda: mock_conn
+    try:
         response = authenticated_client.get("/api/v1/dashboard/overview")
         assert response.status_code == 200, f"Expected 200 fallback, got {response.status_code}: {response.text}"
 
@@ -442,6 +444,8 @@ def test_api_overview_endpoint_resilience_under_db_failure(authenticated_client)
         assert "agents_summary" in data
         assert "gateways_summary" in data
         assert "fleet_summary" in data
+    finally:
+        app.dependency_overrides.pop(get_db, None)
 
 
 def test_extreme_queue_depth_integer_handling(fresh_telemetry_store):

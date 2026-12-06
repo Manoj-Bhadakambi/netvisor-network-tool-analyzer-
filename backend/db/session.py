@@ -1,4 +1,5 @@
 import logging
+import socket
 import threading
 import time
 import uuid
@@ -327,8 +328,30 @@ REQUIRED_RUNTIME_INDEXES = {
 
 
 def _build_db_config() -> dict:
+    host = settings.DB_HOST
+    if host == "db":
+        try:
+            socket.gethostbyname("db")
+        except socket.gaierror:
+            host = "127.0.0.1"
+
+    port = settings.DB_PORT
+    if host in ("127.0.0.1", "localhost") and port == 3306:
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        s.settimeout(0.3)
+        res_3306 = s.connect_ex((host, 3306))
+        s.close()
+        if res_3306 != 0:
+            s2 = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            s2.settimeout(0.3)
+            res_3307 = s2.connect_ex((host, 3307))
+            s2.close()
+            if res_3307 == 0:
+                port = 3307
+
     return {
-        "host": settings.DB_HOST,
+        "host": host,
+        "port": port,
         "user": settings.DB_USER,
         "password": settings.DB_PASSWORD,
         "database": settings.DB_NAME,

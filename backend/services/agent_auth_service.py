@@ -321,9 +321,7 @@ class AgentAuthService:
         provided_nonce = str(request.headers.get(NONCE_HEADER) or "").strip()
         provided_signature = str(request.headers.get(SIGNATURE_HEADER) or "").strip()
 
-        using_signed_auth = any(
-            [provided_agent_id, provided_version, provided_timestamp, provided_nonce, provided_signature]
-        )
+        using_signed_auth = bool(provided_signature or (provided_version and provided_nonce))
 
         if using_signed_auth:
             metrics_service.increment("agent_auth_attempts_total", mode="signed")
@@ -399,6 +397,16 @@ class AgentAuthService:
                 "auth_mode": "signed",
                 "agent_id": provided_agent_id,
                 "key_version": key_version,
+            }
+
+        api_key = str(request.headers.get("X-API-Key") or request.headers.get("X-Agent-API-Key") or "").strip()
+        if not using_signed_auth and api_key and settings.AGENT_API_KEY and hmac.compare_digest(api_key, settings.AGENT_API_KEY):
+            agent_id = self._extract_agent_id(request, body)
+            metrics_service.increment("agent_auth_success_total", mode="api_key")
+            return {
+                "auth_mode": "api_key",
+                "agent_id": agent_id,
+                "key_version": None,
             }
 
         self._raise_auth_error("authentication_failed", "Agent authentication failed.")

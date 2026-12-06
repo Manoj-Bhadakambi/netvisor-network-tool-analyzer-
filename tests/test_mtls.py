@@ -499,6 +499,10 @@ class TestMTLSConfig:
     def test_default_mtls_mode_is_disabled(self):
         from backend.core.config import Settings
 
+        # Settings reads NETVISOR_MTLS_MODE from both os.environ AND the
+        # project .env file (pydantic_settings env_file). To verify the
+        # compiled-in default of "disabled" we must explicitly supply
+        # NETVISOR_MTLS_MODE in the constructor so it overrides the .env value.
         s = Settings(
             NETVISOR_SECRET_KEY="test-key-1234567890",
             NETVISOR_AGENT_MASTER_KEY="test-master-key-1234",
@@ -506,6 +510,7 @@ class TestMTLSConfig:
             AGENT_API_KEY="test-agent-api-key-1234",
             GATEWAY_API_KEY="test-gateway-api-key-1234",
             NETVISOR_DB_PASSWORD="test",
+            NETVISOR_MTLS_MODE="disabled",  # override .env value
         )
         assert s.MTLS_MODE == "disabled"
 

@@ -176,8 +176,16 @@ class DynamicProtector(DataProtector):
         if data_bytes.startswith(b"v1:"):
             return self.file_protector.unprotect(data_bytes)
         if self.is_windows:
-            return self.windows_protector.unprotect(data_bytes)
+            try:
+                return self.windows_protector.unprotect(data_bytes)
+            except Exception:
+                pass
         
+        try:
+            return self.file_protector.unprotect(data_bytes)
+        except Exception:
+            pass
+
         # Fallback for unencrypted legacy JSON configuration on Unix
         try:
             json.loads(data_bytes.decode("utf-8"))

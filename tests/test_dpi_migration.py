@@ -85,7 +85,7 @@ def test_proxy_manager_command_construction(monkeypatch, tmp_path):
         on_event=lambda e: None,
         mode="regular"
     )
-    monkeypatch.setattr(pm_reg, "_mitmdump_path", lambda: "mitmdump")
+    monkeypatch.setattr(pm_reg, "_mitmdump_command", lambda: ["mitmdump"])
     monkeypatch.setattr(pm_reg, "_prepare_mitm_certs", lambda: None)
     
     cmd_constructed = []
@@ -108,7 +108,7 @@ def test_proxy_manager_command_construction(monkeypatch, tmp_path):
         on_event=lambda e: None,
         mode="local"
     )
-    monkeypatch.setattr(pm_local, "_mitmdump_path", lambda: "mitmdump")
+    monkeypatch.setattr(pm_local, "_mitmdump_command", lambda: ["mitmdump"])
     monkeypatch.setattr(pm_local, "_prepare_mitm_certs", lambda: None)
     
     cmd_constructed.clear()
@@ -130,7 +130,7 @@ def test_proxy_manager_command_construction(monkeypatch, tmp_path):
         on_event=lambda e: None,
         mode="local_browsers"
     )
-    monkeypatch.setattr(pm_lb, "_mitmdump_path", lambda: "mitmdump")
+    monkeypatch.setattr(pm_lb, "_mitmdump_command", lambda: ["mitmdump"])
     monkeypatch.setattr(pm_lb, "_prepare_mitm_certs", lambda: None)
     
     cmd_constructed.clear()
@@ -216,7 +216,7 @@ def test_proxy_manager_readiness_success(monkeypatch, tmp_path):
         on_event=lambda e: None,
         mode="local_browsers"
     )
-    monkeypatch.setattr(pm, "_mitmdump_path", lambda: "mitmdump")
+    monkeypatch.setattr(pm, "_mitmdump_command", lambda: ["mitmdump"])
     monkeypatch.setattr(pm, "_prepare_mitm_certs", lambda: None)
     
     fake_proc = FakeProcess(stdout_lines=["Local redirector started.\n"])
@@ -245,7 +245,7 @@ def test_proxy_manager_early_process_exit(monkeypatch, tmp_path):
         mode="local_browsers"
     )
     pm.startup_timeout = 1.0
-    monkeypatch.setattr(pm, "_mitmdump_path", lambda: "mitmdump")
+    monkeypatch.setattr(pm, "_mitmdump_command", lambda: ["mitmdump"])
     monkeypatch.setattr(pm, "_prepare_mitm_certs", lambda: None)
     
     # Exit code is 1 (immediate crash)
@@ -269,7 +269,7 @@ def test_proxy_manager_fatal_startup_log(monkeypatch, tmp_path):
         mode="local_browsers"
     )
     pm.startup_timeout = 1.0
-    monkeypatch.setattr(pm, "_mitmdump_path", lambda: "mitmdump")
+    monkeypatch.setattr(pm, "_mitmdump_command", lambda: ["mitmdump"])
     monkeypatch.setattr(pm, "_prepare_mitm_certs", lambda: None)
     
     fake_proc = FakeProcess()
@@ -299,7 +299,7 @@ def test_proxy_manager_startup_timeout(monkeypatch, tmp_path):
     )
     # Set timeout very low
     pm.startup_timeout = 0.1
-    monkeypatch.setattr(pm, "_mitmdump_path", lambda: "mitmdump")
+    monkeypatch.setattr(pm, "_mitmdump_command", lambda: ["mitmdump"])
     monkeypatch.setattr(pm, "_prepare_mitm_certs", lambda: None)
     
     # Process is still running (returncode is None)
@@ -332,16 +332,18 @@ def test_cert_manager_fingerprint_matching(monkeypatch, tmp_path):
         
     monkeypatch.setattr("agent.dpi.cert_manager.subprocess.run", fake_run)
     
+    import base64
     assert cm.is_installed() is True
     assert len(called_args) == 1
-    # Check that powershell command references the expected store scope "CurrentUser"
-    assert "CurrentUser" in called_args[0][-1]
-    assert "LocalMachine" not in called_args[0][-1]
+    decoded_cmd1 = base64.b64decode(called_args[0][-1]).decode("utf-16le")
+    assert "CurrentUser" in decoded_cmd1
+    assert "LocalMachine" not in decoded_cmd1
 
     # Switch scope to LocalMachine
     cm.trust_scope = "LocalMachine"
     called_args.clear()
     assert cm.is_installed() is True
     assert len(called_args) == 1
-    assert "LocalMachine" in called_args[0][-1]
-    assert "CurrentUser" not in called_args[0][-1]
+    decoded_cmd2 = base64.b64decode(called_args[0][-1]).decode("utf-16le")
+    assert "LocalMachine" in decoded_cmd2
+    assert "CurrentUser" not in decoded_cmd2

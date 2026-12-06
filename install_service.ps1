@@ -3,8 +3,9 @@
 
 $ErrorActionPreference = "Stop"
 
-$ProjectRoot = "C:\Users\prem\Network"
-$PythonExe = "$ProjectRoot\.venv\Scripts\python.exe"
+$ProjectRoot = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Definition }
+if (-not $ProjectRoot) { $ProjectRoot = Get-Location }
+$PythonExe = if (Test-Path "$ProjectRoot\.venv\Scripts\python.exe") { "$ProjectRoot\.venv\Scripts\python.exe" } else { (Get-Command python).Source }
 $ServiceScript = "$ProjectRoot\netvisor_service.py"
 
 Write-Host "[*] Registering NetVisorAgent service..." -ForegroundColor Cyan

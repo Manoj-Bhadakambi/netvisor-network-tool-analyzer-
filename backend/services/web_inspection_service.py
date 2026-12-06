@@ -440,7 +440,7 @@ class WebInspectionService:
         return {
             "agent_id": agent_id,
             "device_ip": device_ip,
-            "inspection_enabled": False,
+            "inspection_enabled": True,
             "allowed_processes": list(self.DEFAULT_ALLOWED_PROCESSES),
             "allowed_domains": list(self.DEFAULT_ALLOWED_DOMAINS),
             "snippet_max_bytes": self.DEFAULT_SNIPPET_MAX_BYTES,

@@ -27,7 +27,7 @@ from security import (
     sign_request,
 )
 
-from .dpapi import DataProtector, WindowsCurrentUserProtector
+from .dpapi import DataProtector, FileProtector
 from .state import ProtectedStateStore
 from .integrity import verify_agent_code_integrity
 from .mtls import AgentMTLS
@@ -53,7 +53,7 @@ class AgentApiClient:
         self.allow_lan_http = str(os.getenv("NETVISOR_ALLOW_LAN_HTTP", "false")).strip().lower() in {"1", "true", "yes", "on"}
         self.store = ProtectedStateStore(
             state_path,
-            protector=protector or WindowsCurrentUserProtector(),
+            protector=protector or FileProtector(state_path.parent / "agent_transport_key.bin"),
             description="netvisor-agent-transport-state",
         )
         self._state = self.store.load(
