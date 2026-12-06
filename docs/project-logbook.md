@@ -2238,6 +2238,46 @@ This project provided deep, hands-on experience in networking, systems security,
 - Live pytest run across 8 suites (`tests/test_ml_model.py`, `tests/test_real_traffic_evaluation.py`, `tests/test_e2e_fleet_observability.py`, `tests/test_vpn_detector.py`, `tests/test_risk_engine_new.py`, `tests/test_threat_engine_parities.py`, `tests/test_security_hardening.py`, `tests/test_phase1_security_fixes.py`): **143 passed** in `37.56s` (`3` deprecation warnings).
 - Inspected all `39` rendered pages of `NetVisor_Full_Project_Report.pdf` confirming updated TOC/Figure page numbers (`i`–`v`, `1`–`34`), narrative formatting, and clean figure layouts.
 
+## 2026-12-06 - GitHub Repository Update (main)
+
+**Work completed**
+
+- Verified modified test suites (`tests/test_dpi_controller.py`, `tests/test_dpi_migration.py`, `tests/test_mtls.py`, `tests/test_proxy_manager.py`, `tests/test_tier5_adversarial_backend.py`, `tests/test_web_inspection_service.py`) prior to committing.
+- Staged 42 updated/new code, test, Docker, migration, service installer, and markdown documentation files while excluding `config/agent.json`, `NetVisor_Full_Project_Report.docx`, and `NetVisor_Full_Project_Report.pdf` per user confirmation.
+- Committed changes on `main` as `319d4c7` and pushed to `origin/main` (`https://github.com/Manoj-Bhadakambi/netvisor-network-tool-analyzer-.git`).
+
+**Problem found**
+
+- `config/agent.json` contained a local uncommitted `api_key` string, and `NetVisor_Full_Project_Report.docx` / `NetVisor_Full_Project_Report.pdf` (~3.6 MB each) were untracked in the working tree.
+
+**Solution or learning**
+
+- Excluded `config/agent.json` to avoid pushing an API key to source control, and skipped the `.docx`/`.pdf` report binaries per user instruction so only code, tests, scripts, and markdown docs were pushed.
+
+**Evidence**
+
+- `.venv\Scripts\python.exe -m pytest tests/test_dpi_controller.py tests/test_dpi_migration.py tests/test_mtls.py tests/test_proxy_manager.py tests/test_tier5_adversarial_backend.py tests/test_web_inspection_service.py -q`: `60 passed in 52.11s`.
+- `git commit` output: `[main 319d4c7] chore: update agent DPI/service setup, backend config, migrations, tests, and docs` (`42 files changed, 1490 insertions(+), 194 deletions(-)`).
+- `git push origin main` output: `10803ba..319d4c7  main -> main`.
+
+## 2026-12-06 - Publishing Logbook Update to GitHub
+
+**Work completed**
+
+- Published only `docs/project-logbook.md` to `origin/main`, as requested.
+
+**Problem found**
+
+- Other local changes included an API key in `config/agent.json` and two untracked report files; neither was authorized for publication.
+
+**Solution or learning**
+
+- Committed only the logbook, leaving the configuration and report files untouched and unpushed.
+
+**Evidence**
+
+- `git push origin main` completed; post-push `git status -sb` confirmed `main` tracks `origin/main`.
+
 ---
 
 ## Template for Future Daily Entries
